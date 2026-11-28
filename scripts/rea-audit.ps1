@@ -17,6 +17,12 @@
     Run `dotnet build CodeBench.slnx -c <Configuration>` first.
 .PARAMETER Ci
     Missing artefacts for active checks fail instead of skip.
+.PARAMETER AppUrl
+    RA-07 / RA-09 target (default http://app.codebench.localhost - the compose stack, --profile app).
+.PARAMETER SiteUrl
+    RA-09 marketing target (default http://codebench.localhost).
+.PARAMETER BrowserPath
+    Chromium-family executable for REA's Playwright scenarios; default: Playwright's cache, then Chrome / Edge.
 .PARAMETER UpdateBaseline
     After a green run, copy the evidence to artifacts/rea/baseline/ (used by RA-08 drift reports).
 
@@ -29,7 +35,11 @@ param(
     [string]$Configuration = 'Release',
     [switch]$Build,
     [switch]$Ci,
-    [switch]$UpdateBaseline
+    [switch]$UpdateBaseline,
+    # RA-07 / RA-09: the running app (compose `--profile app`) and a Chromium-family browser for REA's scenarios.
+    [string]$AppUrl = 'http://app.codebench.localhost',
+    [string]$SiteUrl = 'http://codebench.localhost',
+    [string]$BrowserPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,7 +117,81 @@ function Invoke-Rea([string[]]$arguments, [string]$evidenceName) {
     if ($json.PSObject.Properties.Name -contains 'ok' -and -not $json.ok) {
         throw "REA error $($json.error.code): $($json.error.message)"
     }
+    if ($json.PSObject.Properties.Name -contains 'error' -and $json.PSObject.Properties.Name -contains 'code') {
+        throw "REA error $($json.code): $($json.error) - $($json.message) (details in $outFile)"
+    }
     return $json
+}
+
+# Secret-shaped values (SC-01): server keys, webhook secrets, live publishable keys, tokens, private keys and
+# credentials in connection strings / URLs. Precise prefixes, so look-alikes ('pk_users', 'WebhookSecret is not
+# configured') don't match. Shared by RA-04 (DLL string literals) and RA-05 (web bundle).
+$SecretPatterns = [ordered]@{
+    'server key (sk_)'          = 'sk_(test|live)_[A-Za-z0-9]{8,}'
+    'webhook secret (whsec_)'   = 'whsec_[A-Za-z0-9+/=]{8,}'
+    'live publishable key'      = 'pk_live_[A-Za-z0-9]{8,}'
+    'GitHub token'              = 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}'
+    'Paddle secret'             = 'pdl_(ntfset|live|sdbx)_[A-Za-z0-9]{8,}'
+    'private key'               = '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+    'AWS access key'            = 'AKIA[0-9A-Z]{16}'
+    'connection-string password' = '(^|;)\s*Password\s*=\s*[^;\s{"''`]+'
+    'Redis password'            = '[,;]\s*password=[^,;\s{"''`]+'
+    'credentials in a URL'      = '[a-z][a-z0-9+.-]*://[^\s:@/"''`]+:[^\s@/"''`{]+@'
+}
+
+function Find-Secrets([string]$text, [string]$where) {
+    foreach ($name in $SecretPatterns.Keys) {
+        $m = [regex]::Match($text, $SecretPatterns[$name])
+        if ($m.Success) {
+            $sample = $m.Value; if ($sample.Length -gt 12) { $sample = $sample.Substring(0, 12) + '...' }
+            "${where}: $name ($sample)"
+        }
+    }
+}
+
+# Hidden material from every problems/*.yaml (reference lines, hidden-test values, schema/seed/plan data, hidden and
+# visible test names) - one implementation, shared with the marketing build guard (apps/marketing/scripts).
+function Get-HiddenMaterial {
+    $script = Join-Path $root 'apps\marketing\scripts\hidden-fragments.mjs'
+    if (-not (Test-Path (Join-Path $root 'apps\marketing\node_modules\yaml'))) {
+        throw 'apps/marketing dependencies missing - run npm ci in apps/marketing (hidden-fragments.mjs needs yaml)'
+    }
+    $raw = & node $script (Join-Path $root 'problems') | Out-String
+    if ($LASTEXITCODE -ne 0) { throw 'hidden-fragments.mjs failed' }
+    return $raw | ConvertFrom-Json
+}
+
+# A Chromium-family browser for REA's Playwright scenarios: -BrowserPath, Playwright's cache, then Chrome / Edge.
+function Find-Browser {
+    if ($BrowserPath) { if (Test-Path $BrowserPath) { return $BrowserPath } else { throw "-BrowserPath not found: $BrowserPath" } }
+    $candidates = @()
+    $playwright = Join-Path $env:LOCALAPPDATA 'ms-playwright'
+    if (Test-Path $playwright) {
+        $candidates += Get-ChildItem $playwright -Directory -Filter 'chromium-*' | Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'chrome-win64\chrome.exe' }
+    }
+    $candidates += "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+        "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+        "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+    return $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+
+function Test-Reachable([string]$url) {
+    try { $r = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 5; return $r.StatusCode -lt 500 }
+    catch { return $false }
+}
+
+# Runs one REA browser scenario (JSON written next to the evidence) and returns normalized_result.
+function Invoke-Scenario([hashtable]$scenario, [string]$name) {
+    $scenarioFile = Join-Path $evidenceDir "$name-scenario.json"
+    [System.IO.File]::WriteAllText($scenarioFile, ($scenario | ConvertTo-Json -Depth 12), $utf8)
+    $json = Invoke-Rea @('capture-browser-scenario', $scenarioFile) "$name.json"
+    return $json.normalized_result
+}
+
+function ConvertFrom-Base64Text([string]$data) {
+    if (-not $data) { return '' }
+    return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($data))
 }
 
 # Direct assembly references of a managed DLL (REA inspect-managed-artifact; no code is loaded).
@@ -141,6 +225,18 @@ if ($Build) {
     Write-Host "== dotnet build ($Configuration)"
     & dotnet build (Join-Path $root 'CodeBench.slnx') -c $Configuration --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL BUILD  dotnet build failed' -ForegroundColor Red; exit 1 }
+    foreach ($app in 'web', 'marketing') {
+        $appDir = Join-Path $root "apps\$app"
+        if (-not (Test-Path (Join-Path $appDir 'package.json'))) { continue }
+        Write-Host "== npm run build ($app)"
+        Push-Location $appDir
+        try {
+            if (-not (Test-Path 'node_modules')) { & npm ci --silent }
+            & npm run build --silent | Out-Null
+            if ($LASTEXITCODE -ne 0) { Write-Host "FAIL BUILD  npm run build failed in apps/$app" -ForegroundColor Red; exit 1 }
+        }
+        finally { Pop-Location }
+    }
 }
 
 New-Item -ItemType Directory -Force $evidenceDir | Out-Null
@@ -194,13 +290,199 @@ if (Test-Path $runnerDll) {
 }
 else { Missing $id $title $runnerDll }
 
-# ---------------------------------------------------------------- not active yet
-Write-Host "`n== Shipped bundles and live app"
-Skip 'RA-04' 'No secret-shaped literals in API/Worker DLLs (SC-01)' 'Phase 1.12'
-Skip 'RA-05' 'Web bundle: no secrets, no source maps, admin lazy-only' 'apps/web not scaffolded - Phase 1.12'
-Skip 'RA-06' 'Marketing bundle: summaries only, no hidden tests' 'apps/marketing not scaffolded - Phase 1.12'
-Skip 'RA-07' 'Own-app network capture: no hidden data in responses' 'needs running app - Phase 1.12'
-Skip 'RA-09' 'Visual baselines of key pages' 'needs running app - Phase 1.12'
+# ---------------------------------------------------------------- RA-04 no secret literals in shipped DLLs
+$id = 'RA-04'; $title = 'No secret-shaped string literals in API / Worker DLLs (SC-01)'
+$dlls = @(
+    @{ Name = 'api'; Path = (Get-BinPath 'Web.Api' 'Web.Api.dll') },
+    @{ Name = 'worker'; Path = (Get-BinPath 'Worker' 'CodeBench.Worker.dll') }
+)
+$present = @($dlls | Where-Object { Test-Path $_.Path })
+if ($present.Count -eq $dlls.Count) {
+    $hits = @(); $counts = @()
+    foreach ($dll in $dlls) {
+        # ldstr literals only (--filter-output keeps the evidence small; the full member dump is ~8 MB).
+        $json = Invoke-Rea @('inspect-managed-members', $dll.Path, '--filter-output', 'normalized_result.user_strings') "RA-04-$($dll.Name)-literals.json"
+        $strings = $json.normalized_result.user_strings
+        if ($strings.state -ne 'complete') { $hits += "$(Split-Path $dll.Path -Leaf): literal inventory $($strings.state) - can't prove absence" }
+        $literals = @($strings.literals | ForEach-Object { $_.value })
+        foreach ($literal in $literals) { $hits += @(Find-Secrets $literal (Split-Path $dll.Path -Leaf)) }
+        $counts += "$(Split-Path $dll.Path -Leaf) $($literals.Count) literals"
+    }
+    Report $id $title $hits
+    Info $id ($counts -join ', ')
+}
+else { foreach ($dll in $dlls | Where-Object { -not (Test-Path $_.Path) }) { Missing $id $title $dll.Path } }
+
+# ---------------------------------------------------------------- RA-05 web bundle
+Write-Host "`n== Shipped bundles"
+$id = 'RA-05'; $title = 'Web bundle: no secrets / source maps / baked pk_ / devtools; routes = routes.tsx; admin lazy-only'
+$webDist = Join-Path $root 'apps\web\dist'
+if (Test-Path (Join-Path $webDist 'index.html')) {
+    $hits = @()
+    # REA's static application graph: modules, lazy chunks, workers, and which chunk exports what. The semantic
+    # graph is capped - only the module graph is used - which halves the run time.
+    $analysis = Invoke-Rea @('analyze-javascript-application', $webDist, '--artifact-format', 'directory',
+        '--max-semantic-nodes', '2000', '--max-semantic-unknowns', '2000',
+        '--filter-output', 'normalized_result.graph,normalized_result.summary,normalized_result.limitations') 'RA-05-web-graph.json'
+    $graph = $analysis.normalized_result.graph
+
+    $indexHtml = [IO.File]::ReadAllText((Join-Path $webDist 'index.html'))
+    $entry = [regex]::Match($indexHtml, '<script[^>]*type="module"[^>]*src="/?([^"]+)"').Groups[1].Value
+    if (-not $entry) { $hits += 'index.html: no module entry script found' }
+    $exports = @($graph.nodes | Where-Object { $_.identity.namespace -eq 'module-export' } | ForEach-Object {
+        $key = $_.identity.key | ConvertFrom-Json
+        [pscustomobject]@{ File = $key[1]; Name = $key[2] }
+    })
+    # FE-08 / 3A.10: admin code only in lazy chunks - nothing Admin* may be exported from the entry chunk.
+    $hits += $exports | Where-Object { $_.File -eq $entry -and $_.Name -match '^Admin' } |
+        ForEach-Object { "$($_.File) (entry chunk) exports $($_.Name) - admin code must be lazy-loaded" }
+
+    $textExtensions = '.js', '.mjs', '.html', '.css', '.json', '.svg', '.txt'
+    $jsText = New-Object System.Text.StringBuilder
+    foreach ($file in Get-ChildItem $webDist -Recurse -File) {
+        $rel = $file.FullName.Substring($webDist.Length + 1).Replace('\', '/')
+        if ($file.Extension -eq '.map') { $hits += "${rel}: source map shipped (FE-14)"; continue }
+        if ($textExtensions -notcontains $file.Extension) { continue }
+        $text = [IO.File]::ReadAllText($file.FullName)
+        if ($file.Extension -in '.js', '.mjs') { [void]$jsText.Append($text) }
+        $hits += @(Find-Secrets $text $rel)
+        if ($text -match 'sourceMappingURL=') { $hits += "${rel}: sourceMappingURL comment (FE-14)" }
+        $pk = [regex]::Match($text, 'pk_(test|live)_[A-Za-z0-9]{10,}')
+        if ($pk.Success) { $hits += "${rel}: hard-coded Clerk publishable key ($($pk.Value.Substring(0, 12))...) - it must come from config.js (FE-05)" }
+        if ($text.Contains('__REDUX_DEVTOOLS_EXTENSION__')) { $hits += "${rel}: zustand devtools in a production build (FE-15)" }
+    }
+    # Every route declared in routes.tsx must be in the shipped router (catches a stale or mismatched build).
+    $routesFile = Join-Path $root 'apps\web\src\routes.tsx'
+    $routes = @([regex]::Matches([IO.File]::ReadAllText($routesFile), "path:\s*['""``]([^'""``]+)['""``]") | ForEach-Object { $_.Groups[1].Value })
+    $bundle = $jsText.ToString()
+    foreach ($route in $routes) {
+        $quoted = @("""$route""", "'$route'", "``$route``")
+        if (-not ($quoted | Where-Object { $bundle.Contains($_) })) { $hits += "route '$route' from routes.tsx is not in the bundle (stale build?)" }
+    }
+    Report $id $title $hits
+    $lazy = @($exports | Where-Object { $_.File -ne $entry } | ForEach-Object { "$($_.Name) ($($_.File))" })
+    Info $id ("entry {0}; {1} routes matched; lazy exports: {2}" -f $entry, $routes.Count, ($(if ($lazy) { $lazy -join ', ' } else { 'none' })))
+}
+else { Missing $id $title (Join-Path $webDist 'index.html') }
+
+# ---------------------------------------------------------------- RA-06 marketing bundle
+$id = 'RA-06'; $title = 'Marketing bundle: no client JavaScript, summaries only (no hidden tests / reference code)'
+$siteDist = Join-Path $root 'apps\marketing\dist'
+if (Test-Path (Join-Path $siteDist 'index.html')) {
+    $hits = @()
+    $analysis = Invoke-Rea @('analyze-javascript-application', $siteDist, '--artifact-format', 'directory',
+        '--filter-output', 'normalized_result.graph,normalized_result.summary') 'RA-06-marketing-graph.json'
+    $nodes = @($analysis.normalized_result.graph.nodes)
+    # FE-13 / ADR 0007: the site ships HTML + CSS only (the inline theme script is parsed as page scope, not a module).
+    $hits += $nodes | Where-Object { $_.kind -in 'javascript-module', 'javascript-asset', 'worker' } |
+        ForEach-Object { "ships JavaScript ($($_.kind)): $(if ($_.identity.key) { $_.identity.key } else { 'sha256 ' + $_.identity.sha256 })" }
+    # Hidden material from every problem.yaml, matched against every text file (shared with the build guard).
+    # Through cmd so stderr arrives as plain text (PS 5.1 wraps a native command's stderr in error records).
+    $guardScript = Join-Path $root 'apps\marketing\scripts\verify-dist.mjs'
+    $guard = (& cmd /c "node ""$guardScript"" 2>&1") -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        $hits += @($guard -split "`n" | Where-Object { $_ -match '^\s+\S.*:\s' } | ForEach-Object { $_.Trim() })
+        if ($hits.Count -eq 0) { $hits += "verify-dist failed: $guard" }
+    }
+    Report $id $title $hits
+    Info $id ("{0} artefacts, 0 JS modules expected; {1}" -f $nodes.Count, $guard.Trim())
+}
+else { Missing $id $title (Join-Path $siteDist 'index.html') }
+
+# ---------------------------------------------------------------- RA-07 + RA-09 live app (REA browser scenarios)
+Write-Host "`n== Live app"
+$t7 = 'Own-app scenario (catalog -> problem): no hidden data in any captured response'
+$t9 = 'Visual baselines: home, catalog, editor'
+$browser = Find-Browser
+$appUp = Test-Reachable $AppUrl
+$siteUp = Test-Reachable $SiteUrl
+if (-not $browser -or -not $appUp -or -not $siteUp) {
+    $why = if (-not $browser) { 'no Chromium-family browser - pass -BrowserPath' }
+           else { "app not reachable at $(if (-not $appUp) { $AppUrl } else { $SiteUrl }) - docker compose ... --profile app up -d" }
+    if ($Ci) { Report 'RA-07' $t7 @($why); Report 'RA-09' $t9 @($why) }
+    else { Skip 'RA-07' $t7 $why; Skip 'RA-09' $t9 $why }
+}
+else {
+    $visualDir = Join-Path $evidenceDir 'visual'
+    New-Item -ItemType Directory -Force $visualDir | Out-Null
+    $viewport = @{ viewport = @{ width = 1440; height = 900; device_scale_factor = 1 } }
+    $problemLink = 'a[href="/problems/sum-of-evens"]'
+
+    $app = Invoke-Scenario @{
+        browser     = @{ mode = 'launch'; executable_path = $browser }
+        start_url   = @{ url = "$AppUrl/"; query = @() }
+        environment = $viewport
+        actions     = @(
+            @{ step_id = 'catalog-loaded'; action = 'wait_for'; locator = @{ kind = 'css'; selector = $problemLink }; state = 'visible'; timeout_ms = 20000 },
+            @{ step_id = 'open-problem'; action = 'click'; locator = @{ kind = 'css'; selector = $problemLink }; timeout_ms = 10000 },
+            @{ step_id = 'editor-loaded'; action = 'wait_for'; locator = @{ kind = 'css'; selector = '.monaco-editor' }; state = 'visible'; timeout_ms = 30000 }
+        )
+        capture     = @{ after_each_step = @('screenshot'); events = @('console', 'page-errors'); network = @{ response_body = $true } }
+    } 'RA-07-app-scenario'
+
+    # ---- RA-07
+    $hits = @()
+    $hits += @($app.steps | Where-Object { $_.status -ne 'completed' } | ForEach-Object { "scenario step '$($_.step_id)' $($_.status)" })
+    $material = Get-HiddenMaterial
+    $bySequence = @{}; foreach ($e in $app.events.items) { $bySequence[[int]$e.sequence] = $e }
+    $bodies = @($app.events.items | Where-Object { $_.kind -eq 'network-content' -and $_.phase -eq 'response' } | ForEach-Object {
+        $source = $bySequence[[int]$_.source_event_sequence]
+        [pscustomobject]@{ Url = $source.url.url; State = $_.body.state; Media = $_.body.media_type
+            Text = $(if ($_.body.state -eq 'captured') { ConvertFrom-Base64Text $_.body.content } else { '' }) }
+    })
+    $apiBodies = @($bodies | Where-Object { $_.Url -match '/problems(\?|/|$)' -and $_.Media -match 'json' })
+    $list = @($apiBodies | Where-Object { $_.Url -match '/problems\?' -and $_.State -eq 'captured' })
+    $detail = @($apiBodies | Where-Object { $_.Url -match '/problems/sum-of-evens$' -and $_.State -eq 'captured' })
+    if ($list.Count -eq 0) { $hits += 'coverage: no captured GET /problems response - the scenario proves nothing' }
+    if ($detail.Count -eq 0) { $hits += 'coverage: no captured GET /problems/sum-of-evens response - the scenario proves nothing' }
+
+    foreach ($body in $bodies | Where-Object { $_.State -eq 'captured' }) {
+        foreach ($secret in $material.secrets) {
+            if ($body.Text.Contains($secret.fragment)) { $hits += "$($body.Url): hidden material of '$($secret.slug)' ($($secret.kind)): $($secret.fragment.Substring(0, [Math]::Min(50, $secret.fragment.Length)))" }
+        }
+    }
+    foreach ($body in $apiBodies | Where-Object { $_.State -eq 'captured' }) {
+        if ($body.Text -match '"(reference|referenceSolution|reference_solution)"\s*:') { $hits += "$($body.Url): a reference-solution field (QY-04)" }
+        if ($body.Text -match '"(isHidden|hidden)"\s*:\s*true') { $hits += "$($body.Url): a hidden test in the response (QY-04)" }
+        if ($body.Text -match '"\$(gen|ref)"') { $hits += "$($body.Url): test-generator data in the response (QY-04)" }
+    }
+    # The problem page lists exactly the visible tests from the YAML, and only the COUNT of hidden ones.
+    foreach ($body in $detail) {
+        $problem = $body.Text | ConvertFrom-Json
+        $slug = $problem.slug
+        $shown = (@($problem.visibleTests | ForEach-Object { $_.name }) | Sort-Object) -join ' | '
+        $expected = (@($material.visibleTestNames | Where-Object { $_.slug -eq $slug } | ForEach-Object { $_.name }) | Sort-Object) -join ' | '
+        if ($shown -ne $expected) { $hits += "/problems/${slug}: visible tests [$shown] differ from the YAML's visible tests [$expected]" }
+        $hiddenCount = @($material.hiddenTestNames | Where-Object { $_.slug -eq $slug }).Count
+        if ([int]$problem.hiddenTestCount -ne $hiddenCount) { $hits += "/problems/${slug}: hiddenTestCount $($problem.hiddenTestCount), YAML has $hiddenCount" }
+    }
+    Report 'RA-07' $t7 $hits
+    $pageErrors = @($app.events.items | Where-Object { $_.kind -eq 'page-error' }).Count
+    Info 'RA-07' ("{0} responses, {1} bodies checked against {2} hidden fragments; {3} page errors" -f
+        @($app.events.items | Where-Object { $_.kind -eq 'response' }).Count, @($bodies | Where-Object { $_.State -eq 'captured' }).Count, @($material.secrets).Count, $pageErrors)
+
+    # ---- RA-09 (catalog + editor from the app scenario, home from a second scenario)
+    $site = Invoke-Scenario @{
+        browser     = @{ mode = 'launch'; executable_path = $browser }
+        start_url   = @{ url = "$SiteUrl/"; query = @() }
+        environment = $viewport
+        actions     = @(@{ step_id = 'home-loaded'; action = 'wait_for'; locator = @{ kind = 'css'; selector = 'main h1' }; state = 'visible'; timeout_ms = 20000 })
+        capture     = @{ after_each_step = @('screenshot') }
+    } 'RA-09-site-scenario'
+
+    $hits = @(); $saved = @()
+    foreach ($shot in @(@{ Name = 'home'; Steps = $site.steps; Step = 'home-loaded' },
+                        @{ Name = 'catalog'; Steps = $app.steps; Step = 'catalog-loaded' },
+                        @{ Name = 'editor'; Steps = $app.steps; Step = 'editor-loaded' })) {
+        $step = $shot.Steps | Where-Object { $_.step_id -eq $shot.Step } | Select-Object -First 1
+        $image = $step.artifacts.screenshot
+        if (-not $step -or $step.status -ne 'completed' -or $image.state -ne 'captured') { $hits += "$($shot.Name): no screenshot (step '$($shot.Step)' $($step.status), screenshot $($image.state))"; continue }
+        [IO.File]::WriteAllBytes((Join-Path $visualDir "$($shot.Name).png"), [Convert]::FromBase64String($image.value.data_base64))
+        $saved += "$($shot.Name).png $($image.value.sha256.Substring(0, 12))"
+    }
+    Report 'RA-09' $t9 $hits
+    if ($saved) { Info 'RA-09' ("artifacts/rea/visual/: {0}" -f ($saved -join ', ')) }
+}
 
 # ---------------------------------------------------------------- RA-08 drift vs baseline (informational)
 Write-Host "`n== Drift"
