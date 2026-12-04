@@ -12,8 +12,20 @@ updates:
     directories: ["/src/Web.Api", "/src/Worker", "/apps/web", "/apps/marketing"]
     schedule:
       interval: "weekly"
+    ignore:
+      # The solution targets net10.0 (LTS); the SDK/runtime images move with the TargetFramework, not on their own.
+      # Lift when the projects move to .NET 11.
+      - dependency-name: "dotnet/sdk"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/aspnet"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet/runtime"
+        update-types: ["version-update:semver-major"]
+      # Node LTS line (engines ">=24", CI node-version 24); move deliberately to the next even (LTS) major.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
   # Frontends (build plan 1.10). Minor/patch updates are grouped into one PR per app to keep the noise down;
-  # majors arrive one by one so breaking changes (e.g. ESLint 10, TypeScript 7 — see tracker 1.8.1) are visible.
+  # majors arrive one by one so breaking changes are visible - except the ones ignored below for a known reason.
   - package-ecosystem: "npm"
     directory: "/apps/web"
     schedule:
@@ -21,6 +33,19 @@ updates:
     groups:
       web-minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # ESLint 10: eslint-plugin-jsx-a11y (6.10.x) only supports eslint ^9 - `npm ci` fails with ERESOLVE (PR #26).
+      # Lift when jsx-a11y's peerDependencies include ^10 (`npm view eslint-plugin-jsx-a11y peerDependencies`).
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 7: typescript-eslint's peer range is typescript >=4.8.4 <6.1.0 (tracker 1.8.1). Lift when it widens.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # Node types follow the Node runtime major (24 LTS), not the newest @types/node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "npm"
     directory: "/apps/marketing"
     schedule:
@@ -28,3 +53,7 @@ updates:
     groups:
       marketing-minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # TypeScript 7: @astrojs/check's peer range is typescript ^5 || ^6. Lift when it includes ^7.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]

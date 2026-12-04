@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
+using Web.Api.Common.Caching;
 using Web.Api.Database;
 
 namespace Web.Api.Authorization;
@@ -19,8 +20,8 @@ internal sealed class PermissionProvider(ApplicationDbContext db, HybridCache ca
 
         string key = PermissionCacheKeys.ForUser(externalId);
 
-        // null = no such user (don't cache); [] = disabled or role without permissions (cache).
-        string[]? permissions = await cache.GetOrCreateAsync(
+        // null = no such user (never cached); [] = disabled or role without permissions (cached).
+        string[]? permissions = await cache.GetOrCreateUnlessNullAsync(
             key,
             (db, externalId),
             static async (state, ct) => await LoadAsync(state.db, state.externalId, ct),
@@ -30,7 +31,6 @@ internal sealed class PermissionProvider(ApplicationDbContext db, HybridCache ca
 
         if (permissions is null)
         {
-            await cache.RemoveAsync(key, cancellationToken);
             return None;
         }
 

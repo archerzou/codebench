@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
+using Web.Api.Common.Caching;
 using Web.Api.Database;
 using Web.Api.Features.Users;
 
@@ -64,7 +65,8 @@ internal sealed class UserResolutionMiddleware(RequestDelegate next, ILogger<Use
     {
         string key = UserCacheKeys.ByExternalId(externalId);
 
-        Guid? userId = await cache.GetOrCreateAsync(
+        // A miss is never cached: the account may be provisioned a moment later (webhook / upsert).
+        return await cache.GetOrCreateUnlessNullAsync(
             key,
             (db, externalId),
             static async (state, ct) => await state.db.Users
@@ -72,14 +74,7 @@ internal sealed class UserResolutionMiddleware(RequestDelegate next, ILogger<Use
                 .Select(u => (Guid?)u.Id)
                 .SingleOrDefaultAsync(ct),
             UserCacheKeys.EntryOptions,
-            cancellationToken: cancellationToken);
-
-        if (userId is null)
-        {
-            // Don't remember a miss: the account may be provisioned a moment later (webhook / upsert).
-            await cache.RemoveAsync(key, cancellationToken);
-        }
-
-        return userId;
+            tags: null,
+            cancellationToken);
     }
 }

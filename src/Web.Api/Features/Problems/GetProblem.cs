@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
+using Web.Api.Common.Caching;
 using Web.Api.Authentication;
 using Web.Api.Authorization;
 using Web.Api.Common;
@@ -89,7 +90,8 @@ public static class GetProblem
         {
             string key = ProblemCacheKeys.BySlug(query.Slug);
 
-            Response? problem = await cache.GetOrCreateAsync(
+            // A miss is never cached: the problem may be published soon.
+            Response? problem = await cache.GetOrCreateUnlessNullAsync(
                 key,
                 (db, query.Slug),
                 static async (state, ct) => await LoadAsync(state.db, state.Slug, ct),
@@ -99,7 +101,6 @@ public static class GetProblem
 
             if (problem is null)
             {
-                await cache.RemoveAsync(key, cancellationToken);   // don't remember a miss; it may be published soon
                 return Result.Failure<Response>(ProblemErrors.NotFound(query.Slug));
             }
 
