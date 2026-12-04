@@ -8,7 +8,7 @@ Scaffold (run from `apps/`; Vite refuses a non-empty folder, so move this README
 ```bash
 npm create vite@latest web -- --template react-ts
 cd web
-npm i @clerk/clerk-react react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
+npm i @clerk/react @clerk/ui react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
 npm i -D tailwindcss @tailwindcss/vite @types/node vitest @testing-library/react msw
 npx shadcn@latest init    # after the "@/*" alias; then delete init's palette and import docs/design/tokens.css
 ```

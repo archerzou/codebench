@@ -35,7 +35,7 @@ apps/web/src/features/<name>/
    *[FE-16]*. Icons: `lucide-react` named imports, `aria-hidden` beside a visible word *[FE-17]*.
    Client-only UI state (layout, preferences, drafts) goes in a zustand store in `src/stores/` — never API
    data or tokens *[FE-15]*.
-4. **Routing** — add the route in `routes.tsx`; signed-in-only pages wrap in `<SignedIn>` /
+4. **Routing** — add the route in `routes.tsx`; signed-in-only pages wrap in `<Show when="signed-in">` /
    `<RedirectToSignIn/>`; permission-gated UI uses `RequirePermission` (UX only — the API enforces) *[FE-08]*.
    Heavy or admin-only pages are `lazy()`-loaded.
 5. **Config** — never read `import.meta.env` outside `config.ts`; never add a secret to runtime config *[FE-05]*.

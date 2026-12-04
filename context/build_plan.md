@@ -245,7 +245,7 @@ Permission names are constants *[AR-08]*. Clerk's role claim is never trusted *[
    ```
    Without `email` the first request can't create the local user (`/me` → 404 `Users.NotProvisioned`, a warning is
    logged). Without `email_verified: true` nobody is bootstrapped to admin (fail closed). Claims refresh within ~60 s.
-2. **Webhook** — `cloudflared tunnel --url http://localhost:5000` (host-run API) or `http://localhost:80`
+2. **Webhook** — `scripts/webhook-tunnel.ps1` (guide 08 "Clerk webhooks on a local machine"; = `cloudflared tunnel --url http://localhost:80 --http-host-header api.codebench.localhost`, or `-HostRun` for :5000) — older note: `cloudflared tunnel --url http://localhost:5000` (host-run API) or `http://localhost:80`
    (Traefik; set the Host header rule accordingly), add endpoint `https://<tunnel>/webhooks/clerk` in
    Dashboard → *Webhooks*, subscribe `user.created`, `user.updated`, `user.deleted`, copy the signing secret into
    `deploy/.env` → `CLERK_WEBHOOK_SECRET` and for host-run dev
@@ -320,7 +320,7 @@ Each via `/add-feature`; `ProblemCacheKeys` holds the keys; seeding invalidates 
 ```powershell
 Move-Item apps/web/README.md docs/web-notes.md   # Vite needs an empty folder
 cd apps; npm create vite@latest web -- --template react-ts; cd web
-npm i @clerk/clerk-react react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
+npm i @clerk/react @clerk/ui react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
 npm i -D tailwindcss @tailwindcss/vite @types/node vitest @testing-library/react @testing-library/jest-dom jsdom msw eslint-plugin-jsx-a11y
 # shadcn/ui (Tailwind v4 mode): needs the "@/*" → "./src/*" alias in tsconfig.json, tsconfig.app.json and vite.config.ts first
 npx shadcn@latest init            # style new-york, base colour neutral (overridden by our tokens), CSS file src/index.css

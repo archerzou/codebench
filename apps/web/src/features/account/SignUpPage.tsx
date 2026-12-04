@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { SignUp } from '@clerk/clerk-react'
+import { SignUp } from '@clerk/react'
 
 /** `/sign-up/*` — Clerk's component, path routing. */
 export function SignUpPage() {

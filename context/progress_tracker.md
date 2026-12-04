@@ -8,7 +8,7 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 **Legend:** `[ ]` todo · `[x]` done · `[~]` in progress · `[!]` blocked (add a note in the Blockers Log)
 **Tracks:** 🔍 = REA self-audit (build plan Appendix D) · 🎨 = original design (`docs/design/`)
 
-**Status:** Phase 1 in progress — 1.0–1.3 ✅, 1.4 code ✅, 1.5 ✅, 1.6 ✅ (2026-11-21). **Open: 1.4.3** (Clerk session-token claims + webhook test — yours, not done). 1.7 ✅ (2026-11-22). 1.8 ✅ (2026-11-23). 1.9 ✅ (2026-11-24). 1.10 ✅ (2026-11-25). 1.11 ✅ (2026-11-28). 1.12 ✅ (2026-11-29) — `rea-audit.ps1` RA-01..07 + RA-09 ok. Left: **1.4.3** + the Phase 1 gate sign-in (yours). Next: Phase 2
+**Status:** **Phase 1 complete — 60/60 (2026-12-04).** Gate re-verified 2026-12-04: compose `--profile app` up + migrate + seed, `/health` healthy, all tests green, check-rules (no KD-01 baseline), rea-audit RA-01..07 + RA-09 ok, signed in via Clerk through Traefik (webhook 204, `/me` 200). One manual look left: open `sum-of-evens` **signed in** in light + dark (signed-out renders are in RA-09 / docs/images). Next: Phase 2 — Algorithms Grading Pipeline
 **Started:** 2026-11-17 **Last updated:** 2026-11-23
 
 ---
@@ -18,7 +18,7 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 | Phase | Title | Items | Done | Gate |
 |---|---|---|---|---|
 | 0 | Setup & self-audit baseline | 23 | 23 | Release build clean, tests green, infra `up`, RA-01..03 ok |
-| 1 | Walking Skeleton | 60 | 59 | Signed in via Traefik, problem visible in own design; RA-04..07, 09 ok |
+| 1 | Walking Skeleton | 60 | 60 | Signed in via Traefik, problem visible in own design; RA-04..07, 09 ok |
 | 2 | Algorithms Grading | 57 | 0 | Algorithms graded with time + allocations; hostile suite; RA-01/03 on publish output |
 | 3 | CI/CD | 20 | 1 | Merge → GHCR images; `update.sh` deploys + rolls back; `rea-audit` CI job |
 | 3A | Admin Console | 28 | 0 | Create → validate → publish → learner solves; admin code lazy-only |
@@ -26,7 +26,7 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 | 5 | Database Grader | 13 | 0 | EF Core problem graded on plan rules, SQL shown |
 | 6 | More Graders | 11 | 0 | One problem per grader live |
 | 7 | Product Polish | 10 | 0 | Progress, paths, plans, sandbox payment |
-| | **Total** | **239** | **83** | |
+| | **Total** | **239** | **84** | |
 
 ---
 
@@ -119,7 +119,7 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 ### 1.4 User sync
 - [x] **1.4.1** `UserResolutionMiddleware` provisions on a miss via `UserProvisioner` (email from the custom `email` claim; learner, or admin when the email is in `Admin:BootstrapEmails` **and** `email_verified` is true; concurrent first requests → one row)
 - [x] **1.4.2** `Users/HandleClerkWebhook` — `ClerkWebhookVerifier` (Svix, raw body, before parsing) in the endpoint; handler: created/updated → upsert + email sync (out-of-order safe, never changes roles), deleted → `User.MarkDeleted` (soft delete, anonymised, disabled) + cache drop; unknown types → 204; migration `Phase1_User_Deletion`
-- [ ] **1.4.3** **You:** add session-token claims + webhook endpoint in the Clerk dashboard, set `CLERK_WEBHOOK_SECRET` / user-secret, send a test event (steps in build plan 1.4)
+- [x] **1.4.3** **You:** add session-token claims + webhook endpoint in the Clerk dashboard, set `CLERK_WEBHOOK_SECRET` / user-secret, send a test event (steps in build plan 1.4) — done 2026-12-04: endpoint via `cloudflared` quick tunnel (`--http-host-header api.codebench.localhost`), events `user.*`; a real `user.created` arrived → **204**, user created and promoted to **admin** via `Admin:BootstrapEmails` (verified email — fail-closed path passed); sign-in → `GET /me` **200**. Secret also proven by a locally Svix-signed ignored event (204). Needed the Clerk Core 3 upgrade first (Core 2 sign-in disabled by Clerk)
 
 ### 1.5 Seeding from `problems/`
 - [x] **1.5.1** `YamlDotNet` 18.1; `YamlToJsonConverter` keeps scalar types (plain → number/bool/null, quoted → string, CRLF → LF) → `ProblemDefinition`/`TestDefinition` (unknown keys rejected) + `ProblemDefinitionValidator`; all 6 repo files unit-tested
@@ -566,6 +566,8 @@ Record every deviation from `build_plan.md` / the guide and why — future-you w
 | 2026-11-21 | `SeedCommand` maps every unexpected failure to exit 1 (justified CA1031 at the CLI boundary) | DB unreachable previously crashed with exit 139; scripts and Compose need the documented 0/1/2 |
 | 2026-11-20 | Base `appsettings.json` gets a Serilog Console sink | Production had **no** logging configured (only Development did): containers and `--seed` were silent. OTLP logs in Production remain Phase 4 |
 | 2026-11-20 | Signed-in work endpoints use `HasPermission(...)` instead of bare `RequireAuthorization()` | `IsDisabled` is enforced in the permission handler (guide 09); bare authorization would let disabled users submit |
+| 2026-12-04 | Web app upgraded to **Clerk Core 3**: `@clerk/clerk-react` 5 → `@clerk/react` 6, `@clerk/themes` → `@clerk/ui` (themes + shadcn.css), `<SignedIn>/<SignedOut>` → `<Show when=…>`, `appearance.baseTheme` → `theme` | Clerk stopped serving sign-in to Core 2 SDKs ("This app uses an outdated version of Clerk…"). Core 3's shadcn theme maps `colorInput` (field background) to `--input`, our border colour → fields went solid grey; overridden to `--cb-surface`. Verified in Chromium through Traefik, light + dark: form renders, no console errors |
+| 2026-12-04 | `vite.config.ts`: `envDir: false` for `vite build` (production builds load no .env files) | Found by RA-05 right after the Core 3 upgrade: Clerk's `getEnvVariable` reads `import.meta.env[name]` dynamically, so Vite inlined the whole env object — `.env.local`'s Clerk key included — into dist/, despite `config.ts`'s DEV guard. Disabling env files for builds closes it for any dependency; `npm run dev` and tests unaffected; Docker image was never affected (.dockerignore) |
 | 2026-11-29 | `config.ts`: the VITE_* fallback is dev-only (`import.meta.env.DEV ? … : undefined`) | Found by RA-05: Vite loads `.env.local` in production builds too, so a local `npm run build` baked the Clerk key into `dist/` (the Docker image was clean only because `.dockerignore` drops `.env.*`). Now every production build takes its config from `config.js` alone (FE-05) |
 | 2026-11-29 | REA audit design: REA evidence where it is strong (DLL literal inventory, JS module/chunk graph, real browser network capture with bodies, screenshots) + deterministic scans where REA is bounded (its semantic literal set is capped and it could not fully parse the entry chunk) | Static and network evidence the checks can cite; every check probe-tested with a planted violation; hidden material from one shared module, not a second copy |
 | 2026-11-25 | Redis healthcheck (`redis-cli ping` must answer PONG, auth via `REDISCLI_AUTH`); `api-migrate` **and** `api` depend on `redis: service_healthy` | Code review: `service_started` let `--seed` run against a Redis still loading its dump (`LOADING` replies) — problems committed, then `RemoveByTagAsync` failed → exit 1 → `api` never started (`restart: no`). `api` has the same race via RoleSeeder's permissions-tag invalidation. Fixed at the cause instead of retrying/swallowing in the seeder: a silently skipped invalidation would serve a stale catalog for up to 10 min |

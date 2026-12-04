@@ -99,7 +99,7 @@ build:
 cd apps
 npm create vite@latest web -- --template react-ts
 cd web
-npm i @clerk/clerk-react react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
+npm i @clerk/react @clerk/ui react-router-dom @tanstack/react-query @monaco-editor/react zod zustand lucide-react
 npm i -D tailwindcss @tailwindcss/vite @types/node vitest @testing-library/react msw
 npx shadcn@latest init        # after adding the "@/*" path alias to tsconfig + vite.config.ts
 npx shadcn@latest add button badge tabs tooltip dialog dropdown-menu input label select separator skeleton
@@ -148,7 +148,7 @@ In the Clerk dashboard (development instance): enable email + GitHub sign-in, an
 
 ```tsx
 // main.tsx
-import { ClerkProvider } from '@clerk/clerk-react';
+import { ClerkProvider } from '@clerk/react';   // Clerk Core 3 (`@clerk/clerk-react` is Core 2 and no longer signs in)
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router-dom';
 import { config } from './config';
@@ -165,13 +165,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 );
 ```
 
-Routes: `/` (catalog), `/problems/:slug` (editor, public for free problems), `/sign-in/*` and `/sign-up/*` (Clerk's `<SignIn routing="path" path="/sign-in" />`), `/me` (progress, wrapped in `<SignedIn>` / `<RedirectToSignIn />`).
+Routes: `/` (catalog), `/problems/:slug` (editor, public for free problems), `/sign-in/*` and `/sign-up/*` (Clerk's `<SignIn routing="path" path="/sign-in" />`), `/me` (progress, wrapped in `<Show when="signed-in">` / `<RedirectToSignIn />`).
 
 ### API client
 
 ```ts
 // lib/api.ts
-import { useAuth } from '@clerk/clerk-react';
+import { useAuth } from '@clerk/react';
 import { config } from '../config';
 
 export function useApi() {

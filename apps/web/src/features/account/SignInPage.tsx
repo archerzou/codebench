@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { SignIn } from '@clerk/clerk-react'
+import { SignIn } from '@clerk/react'
 
 /** `/sign-in/*` — Clerk's component, path routing, themed from our tokens via the shadcn theme. */
 export function SignInPage() {

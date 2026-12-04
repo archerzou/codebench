@@ -4,7 +4,7 @@
    the Dockerfile mounts docs/design at the same relative path (additional build context "design"). */
 @import "../../../docs/design/tokens.css";
 /* Clerk's shadcn theme (sign-in / sign-up / UserButton) — reads the unprefixed shadcn variables below. */
-@import "@clerk/themes/shadcn.css";
+@import "@clerk/ui/themes/shadcn.css";
 
 /* Unprefixed shadcn variables for Clerk's theme, mapped onto CodeBench roles exactly like the bridge in
    tokens.css (same pairs, same measured contrast). Defined on :root; the .dark values flow through --cb-*. */

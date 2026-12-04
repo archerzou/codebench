@@ -12,8 +12,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^5.61.12",
-    "@clerk/themes": "^2.4.57",
+    "@clerk/react": "^6.20.1",
+    "@clerk/ui": "^1.47.2",
     "@monaco-editor/react": "^4.7.0",
     "@tanstack/react-query": "^5.108.2",
     "class-variance-authority": "^0.7.1",

@@ -63,6 +63,16 @@ dotnet watch --project src/Web.Api          # migrations apply on start in Devel
 Compose profiles add the rest as phases land: `--profile app` (api, web, marketing), `--profile grading`
 (worker, sandbox-daemon), `--profile backup` (nightly `pg_dump`).
 
+Local helpers (Windows):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/add-hosts.ps1       # once: *.codebench.localhost for PowerShell 5.1 / .NET
+powershell -ExecutionPolicy Bypass -File scripts/webhook-tunnel.ps1  # Clerk webhooks: new URL each start → edit the
+                                                                      # endpoint URL in Clerk; the secret stays the same
+```
+
+Details: [guide 08 → Clerk webhooks on a local machine](docs/guide/08-config-and-secrets.md#clerk-webhooks-on-a-local-machine-quick-tunnel).
+
 ## Status
 
 Phase 0 (setup): template bootstrapped, monorepo laid out, contracts and project skeletons in place.
