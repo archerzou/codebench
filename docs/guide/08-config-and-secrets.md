@@ -24,7 +24,26 @@ You need accounts with two third-party services to run the MVP (Clerk and GitHub
 
 Pick one payment provider, not both. Use only sandbox / test-mode keys until you deliberately go live. Formats shown are typical prefixes to help you recognise each value; copy the exact value from the dashboard.
 
-**Getting webhooks to a local machine:** Clerk, Paddle and Stripe can't reach `api.codebench.localhost`. Use a free Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:80`), Stripe's CLI (`stripe listen --forward-to ...`), or each dashboard's "send test event" feature, and register the tunnel URL as the webhook endpoint. Each new endpoint gets its own signing secret.
+**Getting webhooks to a local machine:** Clerk, Paddle and Stripe can't reach `api.codebench.localhost`. Use a free Cloudflare quick tunnel (see below), Stripe's CLI (`stripe listen --forward-to ...`), or each dashboard's "send test event" feature, and register the tunnel URL as the webhook endpoint. Each new endpoint gets its own signing secret.
+
+### Clerk webhooks on a local machine (quick tunnel)
+
+One-time: `winget install --id Cloudflare.cloudflared`, create the endpoint in Clerk (Dashboard → Webhooks → Add Endpoint, events `user.created`, `user.updated`, `user.deleted`) and put its signing secret in `deploy/.env` → `CLERK_WEBHOOK_SECRET` (host-run: `dotnet user-secrets set "Clerk:WebhookSecret" "whsec_…" --project src/Web.Api`), then `docker compose … --profile app up -d api`.
+
+Every time you want webhooks (e.g. after a reboot):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/webhook-tunnel.ps1          # compose stack, via Traefik
+powershell -ExecutionPolicy Bypass -File scripts/webhook-tunnel.ps1 -HostRun # dotnet watch on :5000
+# = cloudflared tunnel --url http://localhost:80 --http-host-header api.codebench.localhost
+```
+
+| After a restart | Update? |
+| --- | --- |
+| Endpoint **URL** in Clerk | **Yes** — a quick tunnel gets a new `https://<random>.trycloudflare.com` each start. Edit the existing endpoint's URL to `https://<random>.trycloudflare.com/webhooks/clerk`; don't create a new endpoint. |
+| Signing **secret** (`CLERK_WEBHOOK_SECRET`) | **No** — it belongs to the endpoint, not the URL. Only a new/recreated endpoint or a rotated secret needs a new value (then restart `api`). |
+
+Check with *Testing → Send example*: **204** applied · **400** secret mismatch · **503** secret not loaded · **404/502** tunnel not reaching Traefik (missing `--http-host-header`, or the stack is down). `--http-host-header` is required because Traefik routes by hostname. While the tunnel is down, Clerk retries deliveries for a while; local users are still created on first sign-in from the session-token claims, so webhooks are optional for day-to-day work. For a URL that never changes, use a named tunnel on a domain you own in Cloudflare (`cloudflared tunnel create` + DNS route) instead of a quick tunnel.
 
 ## Values you generate yourself
 

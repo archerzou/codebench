@@ -4,8 +4,13 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react(), tailwindcss()],
+  // Production builds load no .env files (FE-05, REA RA-05). Configuration comes from the runtime config.js only.
+  // Our config.ts already keeps VITE_* dev-only, but dependencies can read import.meta.env dynamically
+  // (Clerk Core 3: getEnvVariable(`VITE_${name}`)), and Vite then inlines the whole env object - .env.local's
+  // Clerk key included - into dist/. `npm run dev` keeps loading .env.local; tests use test.env below.
+  envDir: command === 'build' ? false : undefined,
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
@@ -27,4 +32,4 @@ export default defineConfig({
     css: false,
     env: { VITE_API_URL: 'http://api.test', VITE_CLERK_PUBLISHABLE_KEY: 'pk_test_placeholder' },
   },
-})
+}))

@@ -1,5 +1,5 @@
-import { ClerkProvider } from '@clerk/clerk-react'
-import { shadcn } from '@clerk/themes'
+import { ClerkProvider } from '@clerk/react'
+import { shadcn } from '@clerk/ui/themes'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Toaster } from '@/components/ui/sonner'
@@ -20,7 +20,10 @@ export function RootLayout() {
       signUpUrl="/sign-up"
       routerPush={(to) => void navigate(to)}
       routerReplace={(to) => void navigate(to, { replace: true })}
-      appearance={{ baseTheme: shadcn }}
+      // Clerk Core 3's shadcn theme maps colorInput (the field *background*) to --input, which shadcn and our
+      // token bridge use as a *border* colour (line-strong) - fields rendered solid grey. Surface keeps the
+      // measured ink-on-surface contrast (tokens.css) in both themes.
+      appearance={{ theme: shadcn, variables: { colorInput: 'var(--cb-surface)' } }}
     >
       <TooltipProvider delayDuration={300}>
         <Outlet />

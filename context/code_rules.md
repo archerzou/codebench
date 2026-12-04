@@ -743,7 +743,7 @@ drafts persist per problem in `localStorage`.
 
 ### FE-08 🟠 Client guards are UX, not security
 
-`<SignedIn>`/`<RedirectToSignIn/>` and `RequirePermission` (reads `GET /me`) only hide UI; the API
+`<Show when="signed-in">`/`<RedirectToSignIn/>` and `RequirePermission` (reads `GET /me`) only hide UI; the API
 enforces everything. `/admin` is `lazy()`-loaded so learners never download it.
 
 ---

@@ -1,4 +1,4 @@
-import { SignedIn, SignedOut, UserButton } from '@clerk/clerk-react'
+import { Show, UserButton } from '@clerk/react'
 import { Link, NavLink } from 'react-router-dom'
 import { Button } from '@/components/Button'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -29,18 +29,18 @@ export function AppHeader() {
         </nav>
         <div className="flex-1" />
         <ThemeToggle />
-        <SignedIn>
+        <Show when="signed-in">
           <UserButton userProfileMode="modal">
             <UserButton.MenuItems>
               <UserButton.Link label="Account" labelIcon={null} href="/me" />
             </UserButton.MenuItems>
           </UserButton>
-        </SignedIn>
-        <SignedOut>
+        </Show>
+        <Show when="signed-out">
           <Button asChild variant="secondary" size="sm">
             <Link to="/sign-in">Sign in</Link>
           </Button>
-        </SignedOut>
+        </Show>
       </div>
     </header>
   )

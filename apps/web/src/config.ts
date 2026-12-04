@@ -25,10 +25,19 @@ function trimSlash(url: string): string {
   return url.endsWith('/') ? url.slice(0, -1) : url
 }
 
+// The VITE_* fallback is for `npm run dev` only. Vite loads `.env.local` in production builds too, and would bake
+// its values (e.g. the Clerk key) into dist/; behind `DEV` (inlined as `false`), the minifier drops them, so every
+// production build takes its configuration from config.js alone (FE-05, REA check RA-05).
+const devFallback = {
+  apiUrl: import.meta.env.DEV ? import.meta.env.VITE_API_URL : undefined,
+  clerkPublishableKey: import.meta.env.DEV ? import.meta.env.VITE_CLERK_PUBLISHABLE_KEY : undefined,
+  marketingUrl: import.meta.env.DEV ? import.meta.env.VITE_MARKETING_URL : undefined,
+}
+
 export const config = {
-  apiUrl: trimSlash(pick(runtime.API_URL, import.meta.env.VITE_API_URL)),
-  clerkPublishableKey: pick(runtime.CLERK_PUBLISHABLE_KEY, import.meta.env.VITE_CLERK_PUBLISHABLE_KEY),
-  marketingUrl: trimSlash(pick(runtime.MARKETING_URL, import.meta.env.VITE_MARKETING_URL)),
+  apiUrl: trimSlash(pick(runtime.API_URL, devFallback.apiUrl)),
+  clerkPublishableKey: pick(runtime.CLERK_PUBLISHABLE_KEY, devFallback.clerkPublishableKey),
+  marketingUrl: trimSlash(pick(runtime.MARKETING_URL, devFallback.marketingUrl)),
 } as const
 
 /** Vite inlines this as a literal, so dev-only branches (e.g. zustand devtools) are dropped from dist/ (FE-15). */

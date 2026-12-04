@@ -1,50 +1,15 @@
 // postbuild guard — fails the build if anything secret from ../../problems reached dist/ (FE-13, QY-04).
-// A local, always-on version of the REA check RA-06 (build plan Appendix D).
-//
-// Secret material, from EVERY problem.yaml (live grader or not):
-//   - reference-solution lines that aren't also in the public starter/signature/statement
-//   - hidden tests' args and expected values (JSON-serialised)
-//   - database seed/schema lines and plan rules
-// Short fragments (< 16 chars, e.g. `{`, `return sum;`) are ignored to avoid false positives.
+// A local, always-on version of the REA check RA-06 (build plan Appendix D). The secret material — reference
+// lines, hidden-test values, schema/seed/plan data from EVERY problem.yaml — comes from hidden-fragments.mjs,
+// which the REA audit (scripts/rea-audit.ps1) uses too.
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
+import { defaultProblemsDir, loadHiddenMaterial } from './hidden-fragments.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const problemsDir = path.resolve(here, '../../../problems');
-const distDir = path.resolve(here, '../dist');
-const MIN_LENGTH = 16;
+const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
 const TEXT_EXTENSIONS = new Set(['.html', '.xml', '.js', '.mjs', '.css', '.json', '.txt', '.svg']);
-
-const lines = (text) =>
-  typeof text === 'string' ? text.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()) : [];
-
-function secretsOf(problem) {
-  const publicText = new Set([...lines(problem.starter), ...lines(problem.statement), problem.signature?.trim()]);
-  const secrets = [];
-
-  for (const line of lines(problem.reference)) {
-    if (line.length >= MIN_LENGTH && !publicText.has(line)) secrets.push(line);
-  }
-  for (const test of Array.isArray(problem.tests) ? problem.tests : []) {
-    if (test?.hidden !== true) continue;
-    for (const value of [test.args, test.expected, test.expectedException]) {
-      if (value === undefined) continue;
-      const json = JSON.stringify(value);
-      if (json.length >= MIN_LENGTH) secrets.push(json);
-    }
-  }
-  for (const field of [problem.schema, problem.seedSql, problem.model]) {
-    for (const line of lines(field)) if (line.length >= MIN_LENGTH) secrets.push(line);
-  }
-  if (problem.planRules !== undefined) {
-    const json = JSON.stringify(problem.planRules);
-    if (json.length >= MIN_LENGTH) secrets.push(json);
-  }
-  return secrets;
-}
 
 async function* walk(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -57,12 +22,7 @@ async function* walk(dir) {
 async function main() {
   if (!existsSync(distDir)) throw new Error('dist/ not found — run astro build first');
 
-  const secrets = [];
-  for (const folder of await readdir(problemsDir, { withFileTypes: true })) {
-    const file = path.join(problemsDir, folder.name, 'problem.yaml');
-    if (!folder.isDirectory() || !existsSync(file)) continue;
-    for (const secret of secretsOf(parse(await readFile(file, 'utf8')))) secrets.push({ slug: folder.name, secret });
-  }
+  const { secrets } = await loadHiddenMaterial(defaultProblemsDir);
 
   const findings = [];
   let files = 0;
@@ -73,8 +33,8 @@ async function main() {
     // Compare against the decoded text as well, so HTML-escaped code (&lt; &gt; &amp; &quot;) is caught.
     const raw = await readFile(file, 'utf8');
     const text = raw + '\n' + raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
-    for (const { slug, secret } of secrets) {
-      if (text.includes(secret)) findings.push(`${path.relative(distDir, file)}: contains hidden material of '${slug}': ${secret.slice(0, 60)}`);
+    for (const { slug, fragment } of secrets) {
+      if (text.includes(fragment)) findings.push(`${path.relative(distDir, file)}: contains hidden material of '${slug}': ${fragment.slice(0, 60)}`);
     }
   }
 
