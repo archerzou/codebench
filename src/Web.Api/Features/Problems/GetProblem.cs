@@ -9,7 +9,6 @@ using Web.Api.Common.Endpoints;
 using Web.Api.Common.Extensions;
 using Web.Api.Common.Messaging;
 using Web.Api.Database;
-using Web.Api.Features.Users;
 
 namespace Web.Api.Features.Problems;
 
@@ -112,21 +111,8 @@ public static class GetProblem
             return problem;
         }
 
-        private async Task<bool> CanOpenProAsync(CancellationToken cancellationToken)
-        {
-            if (!userContext.IsAuthenticated || !userContext.TryGetUserId(out Guid userId))
-            {
-                return false;
-            }
-
-            IReadOnlySet<string> permissions = await permissionProvider.GetForExternalIdAsync(userContext.ExternalId, cancellationToken);
-            if (permissions.Contains(Permissions.AdminAccess))
-            {
-                return true;   // authors and admins preview the content they manage
-            }
-
-            return await db.Users.AnyAsync(u => u.Id == userId && u.Plan == Plan.Pro && !u.IsDisabled, cancellationToken);
-        }
+        private Task<bool> CanOpenProAsync(CancellationToken cancellationToken) =>
+            ProblemAccess.CanOpenProAsync(db, userContext, permissionProvider, cancellationToken);
 
         private static async Task<Response?> LoadAsync(ApplicationDbContext db, string slug, CancellationToken cancellationToken)
         {
@@ -170,23 +156,17 @@ public static class GetProblem
                 VisibleTests = [.. visible.Select(t => new Response.VisibleTest
                 {
                     Name = t.Name,
-                    Args = Json(t.ArgsJson),
-                    Expected = t.ExpectedJson is null ? null : Json(t.ExpectedJson),
+                    Args = JsonText.Parse(t.ArgsJson),
+                    Expected = JsonText.ParseOrNull(t.ExpectedJson),
                     ExpectedException = t.ExpectedException,
                     Compare = t.Compare,
                     TimeBudgetMs = t.TimeBudgetMs,
                     AllocBudgetBytes = t.AllocBudgetBytes
                 })],
                 HiddenTestCount = hiddenCount,
-                PlanRules = problem.PlanRulesJson is null ? null : Json(problem.PlanRulesJson),
-                Metrics = problem.MetricsJson is null ? null : Json(problem.MetricsJson)
+                PlanRules = JsonText.ParseOrNull(problem.PlanRulesJson),
+                Metrics = JsonText.ParseOrNull(problem.MetricsJson)
             };
-        }
-
-        private static JsonElement Json(string json)
-        {
-            using var document = JsonDocument.Parse(json);
-            return document.RootElement.Clone();
         }
     }
 

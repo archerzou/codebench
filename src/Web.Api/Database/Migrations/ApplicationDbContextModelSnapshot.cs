@@ -229,6 +229,166 @@ namespace Web.Api.Database.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Web.Api.Features.Progress.UserProblemProgress", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<Guid>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<string>("BestVerdict")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("best_verdict");
+
+                    b.Property<DateTime?>("SolvedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("solved_at");
+
+                    b.HasKey("UserId", "ProblemId")
+                        .HasName("pk_user_problem_progress");
+
+                    b.HasIndex("ProblemId")
+                        .HasDatabaseName("ix_user_problem_progress_problem_id");
+
+                    b.ToTable("user_problem_progress", "public", t =>
+                        {
+                            t.HasCheckConstraint("ck_user_problem_progress_attempts_positive", "attempts >= 1");
+
+                            t.HasCheckConstraint("ck_user_problem_progress_solved_means_accepted", "solved_at IS NULL OR best_verdict = 'Accepted'");
+                        });
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Submissions.Submission", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64000)
+                        .HasColumnType("character varying(64000)")
+                        .HasColumnName("code");
+
+                    b.Property<string>("CompilerOutput")
+                        .HasMaxLength(16000)
+                        .HasColumnType("character varying(16000)")
+                        .HasColumnName("compiler_output");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("GradedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("graded_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<int>("ProblemVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("problem_version");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("Verdict")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("verdict");
+
+                    b.HasKey("Id")
+                        .HasName("pk_submissions");
+
+                    b.HasIndex("ProblemId")
+                        .HasDatabaseName("ix_submissions_problem_id");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_submissions_user_id_created_at");
+
+                    b.ToTable("submissions", "public", t =>
+                        {
+                            t.HasCheckConstraint("ck_submissions_final_has_time", "(status IN ('Graded', 'Failed')) = (graded_at IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_submissions_problem_version_positive", "problem_version >= 1");
+
+                            t.HasCheckConstraint("ck_submissions_submit_has_user", "kind <> 'Submit' OR user_id IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_submissions_verdict_iff_graded", "(status = 'Graded') = (verdict IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Submissions.SubmissionTestResult", b =>
+                {
+                    b.Property<Guid>("SubmissionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("submission_id");
+
+                    b.Property<string>("TestName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("test_name");
+
+                    b.Property<long>("AllocatedBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("allocated_bytes");
+
+                    b.Property<string>("DetailsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("details_json");
+
+                    b.Property<long>("ElapsedMicros")
+                        .HasColumnType("bigint")
+                        .HasColumnName("elapsed_micros");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_hidden");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("message");
+
+                    b.Property<bool>("Passed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("passed");
+
+                    b.HasKey("SubmissionId", "TestName")
+                        .HasName("pk_submission_test_results");
+
+                    b.ToTable("submission_test_results", "public", t =>
+                        {
+                            t.HasCheckConstraint("ck_submission_test_results_measures_non_negative", "elapsed_micros >= 0 AND allocated_bytes >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Web.Api.Features.Users.RolePermission", b =>
                 {
                     b.Property<string>("Role")
@@ -315,6 +475,47 @@ namespace Web.Api.Database.Migrations
                     b.ToTable("users", "public");
                 });
 
+            modelBuilder.Entity("Web.Api.Messaging.OutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)")
+                        .HasColumnName("error");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("processed_at");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id")
+                        .HasName("pk_outbox_messages");
+
+                    b.HasIndex("OccurredAt")
+                        .HasDatabaseName("ix_outbox_messages_unprocessed")
+                        .HasFilter("processed_at IS NULL");
+
+                    b.ToTable("outbox_messages", "public");
+                });
+
             modelBuilder.Entity("Web.Api.Features.Problems.Problem", b =>
                 {
                     b.OwnsOne("Web.Api.Features.Problems.ProblemLimits", "Limits", b1 =>
@@ -350,6 +551,49 @@ namespace Web.Api.Database.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_test_cases_problems_problem_id");
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Progress.UserProblemProgress", b =>
+                {
+                    b.HasOne("Web.Api.Features.Problems.Problem", null)
+                        .WithMany()
+                        .HasForeignKey("ProblemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_problem_progress_problems_problem_id");
+
+                    b.HasOne("Web.Api.Features.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_problem_progress_users_user_id");
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Submissions.Submission", b =>
+                {
+                    b.HasOne("Web.Api.Features.Problems.Problem", null)
+                        .WithMany()
+                        .HasForeignKey("ProblemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_submissions_problems_problem_id");
+
+                    b.HasOne("Web.Api.Features.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_submissions_users_user_id");
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Submissions.SubmissionTestResult", b =>
+                {
+                    b.HasOne("Web.Api.Features.Submissions.Submission", null)
+                        .WithMany()
+                        .HasForeignKey("SubmissionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_submission_test_results_submissions_submission_id");
                 });
 #pragma warning restore 612, 618
         }
