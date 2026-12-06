@@ -19,6 +19,14 @@ public static class SubmissionErrors
         "Submissions.SignInRequired",
         "Sign in to run code against this problem.");
 
+    /// <summary>
+    /// A signed-in caller without <c>submissions:create</c> — in practice a disabled account (it holds no permissions).
+    /// Same gate as <c>POST /submissions</c>, so a disabled user can't queue grading work they could never read back.
+    /// </summary>
+    public static readonly Error NotAllowed = Error.Forbidden(
+        "Submissions.NotAllowed",
+        "Your account can't run code right now.");
+
     /// <summary>A Graded submission can't fail afterwards, nor a Failed one be graded (DM-02).</summary>
     public static Error AlreadyFinal(Guid submissionId, SubmissionStatus status) => Error.Conflict(
         "Submissions.AlreadyFinal",

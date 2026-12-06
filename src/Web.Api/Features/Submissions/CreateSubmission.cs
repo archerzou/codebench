@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Web.Api.Authentication;
 using Web.Api.Authorization;
 using Web.Api.Common;
@@ -14,7 +15,8 @@ namespace Web.Api.Features.Submissions;
 
 /// <summary>
 /// <c>POST /submissions</c> — grade the signed-in user's code against <b>all</b> tests of the published version (guide 02
-/// §5). At most <see cref="MaxInFlight"/> Submits per user wait for a verdict at once. The submission and its outbox row
+/// §5). At most <see cref="MaxInFlight"/> Submits per user wait for a verdict at once, checked under a
+/// per-user advisory lock so concurrent requests can't overshoot it. The submission and its outbox row
 /// are written in one <c>SaveChangesAsync</c> (MQ-01); the worker is reached only through the outbox. Returns 202 with
 /// the submission to poll (EP-06). Disabled users are stopped by <c>submissions:create</c> (1.3).
 /// </summary>
@@ -22,6 +24,9 @@ public static class CreateSubmission
 {
     /// <summary>Pending or Running Submits allowed per user.</summary>
     public const int MaxInFlight = 2;
+
+    /// <summary>The advisory-lock key that serialises one user's in-flight check + insert.</summary>
+    public static string InFlightLockKey(Guid userId) => $"submissions:in-flight:{userId}";
 
     public sealed record Request(Guid ProblemId, string Code);
 
@@ -68,6 +73,11 @@ public static class CreateSubmission
                 return Result.Failure<Guid>(ProblemErrors.NotFoundById(command.ProblemId));
             }
 
+            // Count and insert under one per-user lock: without it, two concurrent requests both count 1 and both insert
+            // (3 in flight). Competing requests wait here, then count the committed rows. Released at commit/rollback.
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.Database.AcquireForTransactionAsync(InFlightLockKey(userId), cancellationToken);
+
             int inFlight = await db.Submissions.CountAsync(
                 s => s.UserId == userId &&
                      s.Kind == SubmissionKind.Submit &&
@@ -84,7 +94,8 @@ public static class CreateSubmission
 
             db.Submissions.Add(submission);
             db.OutboxMessages.Add(GradingJob.For(submission, target, now));
-            await db.SaveChangesAsync(cancellationToken);   // one transaction: submission + outbox row (MQ-01)
+            await db.SaveChangesAsync(cancellationToken);   // submission + outbox row together (MQ-01)
+            await transaction.CommitAsync(cancellationToken);
 
             return submission.Id;
         }

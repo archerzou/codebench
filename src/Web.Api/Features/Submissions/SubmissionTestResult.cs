@@ -57,6 +57,6 @@ public sealed class SubmissionTestResult : Entity
             return null;
         }
 
-        return message.Length <= MaxMessageLength ? message : message[..MaxMessageLength];
+        return message.Truncate(MaxMessageLength);
     }
 }

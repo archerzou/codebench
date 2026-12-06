@@ -60,4 +60,16 @@ public sealed class SubmissionTestResultTests
             AllocatedBytes = allocatedBytes
         }));
     }
+
+    [Fact]
+    public void Create_Should_NotSplitASurrogatePair_When_TruncatingTheMessage()
+    {
+        // The emoji's high surrogate would be the last kept code unit (index MaxMessageLength - 1).
+        string message = new string('m', SubmissionTestResult.MaxMessageLength - 1) + "\U0001F600tail";
+
+        var result = SubmissionTestResult.Create(SubmissionId, new SubmissionTestResultContent { TestName = "Example", Message = message });
+
+        result.Message!.Length.ShouldBe(SubmissionTestResult.MaxMessageLength - 1);
+        char.IsSurrogate(result.Message[^1]).ShouldBeFalse();
+    }
 }

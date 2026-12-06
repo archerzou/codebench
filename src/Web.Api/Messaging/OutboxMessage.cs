@@ -62,6 +62,6 @@ public sealed class OutboxMessage : Entity
     public void RecordFailure(string error)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(error);
-        Error = error.Length <= MaxErrorLength ? error : error[..MaxErrorLength];
+        Error = error.Truncate(MaxErrorLength);
     }
 }

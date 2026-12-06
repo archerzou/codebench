@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.5 · **Last updated:** 2026-12-06 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.6 · **Last updated:** 2026-12-06 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -361,6 +361,26 @@ writes a new bundle. Submissions record `ProblemVersion`.
 
 ---
 
+### DM-09 🔴 Limits that span rows are checked under a lock
+
+"Count, then insert" rules (≤ 2 Submits in flight per user, future quotas) race: Postgres doesn't serialise two
+`INSERT`s, so concurrent requests all see the old count. Open a transaction, take
+`db.Database.AcquireForTransactionAsync(key)` (`pg_advisory_xact_lock`, `Database/AdvisoryLocks`) with a key
+scoped to what the limit counts (`{Slice}.{Name}LockKey(userId)`), then count, insert, save, commit. Prefer a unique
+index where one can express the rule. Test it with a **deterministic** race (hold the lock with uncommitted rows,
+start two requests, commit, expect one success) — a burst of parallel requests passes even without the lock
+(found 2026-12-06).
+
+---
+
+### DM-10 🟡 Capped text is cut with `Truncate`
+
+Stored text with a length cap (messages, compiler output, errors, search terms) is cut with
+`StringExtensions.Truncate`, which never leaves a lone high surrogate. Never `value[..max]`.
+**Check:** `check-rules.ps1` DM-10 (`[..Max…]` / `Substring(0, Max…)` outside `StringExtensions.cs`).
+
+---
+
 # Part 4 — Query & Caching Rules (QY)
 
 ### QY-01 🔴 Queries project to the nested `Response`
@@ -391,7 +411,8 @@ No `.ToList()` / `.AsEnumerable()` before `Where` / `OrderBy` / `Skip` / `Take`.
 ### QY-03 🟠 List endpoints return `PagedList<T>` with a capped page size
 
 Search + filter + sort + page, `pageSize` clamped (≤ 100). Sort keys are an allow-list, never a raw
-column name from the query string.
+column name from the query string. Clamp `page` to ≥ 1 only — `PagedList.CreateAsync` does the offset in `long`
+and returns an empty page past the end (`page=2147483647` must be a 200, not a wrapped negative offset).
 
 ---
 
@@ -440,6 +461,12 @@ Codes are `"{FeaturePlural}.{Reason}"`: `Problems.NotFound`, `Submissions.TooMan
 | `NotFound` | 404 | resource missing **or not visible to the caller** (don't leak existence) |
 | `Conflict` | 409 | concurrency, duplicate, illegal state transition, publish without validation |
 | `Failure` | 500 | unexpected failure surfaced as a result |
+| `Unauthorized` | 401 | an anonymous caller on an anonymous-allowed endpoint must sign in for this case; `CustomResults` adds `WWW-Authenticate: Bearer` |
+| `Forbidden` | 403 | signed in but lacking the permission an anonymous-allowed endpoint checks in its handler (e.g. disabled account on `POST /runs`) |
+| `Unavailable` | 503 | a dependency or setting the request needs is missing (e.g. unset webhook secret) |
+
+401/403 from `RequireAuthorization`/`HasPermission` come from the auth middleware; the two error types are only for
+endpoints that must stay `AllowAnonymous` and decide in the handler.
 
 ---
 
@@ -1228,6 +1255,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 - [ ] DM-03/05  Config in Database/Configurations · no attributes on entities
 - [ ] DM-04     IDateTimeProvider, not DateTime.UtcNow
 - [ ] DM-06     Migration created via tooling, applied ones untouched
+- [ ] DM-09/10  Row-spanning limits under an advisory lock (deterministic race test) · capped text via Truncate
 
 ## Queries & caching
 - [ ] QY-01/02  Projection to Response · no client-side evaluation
@@ -1298,6 +1326,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.3 | 2026-11-23 | FE-13 extended: Astro uses Tailwind v4 via `@tailwindcss/vite`, the same `tokens.css` by relative import, `.astro` components mirroring the app's variants, `lucide-static`, no client framework; additional Docker build contexts; check-rules FE-11 + FE-13 cover `apps/marketing` |
 | 1.4 | 2026-11-25 | FE-18 one brand: mark + icons from `docs/design/brand/` (favicon, apple-touch-icon, `Wordmark` geometry); check-rules FE-18 (probe-tested) |
 | 1.5 | 2026-12-06 | Structure review before Phase 2.3: AR-07 placement map (where a new file goes; no catch-all extension classes, no `Infrastructure` folders); NM-06 rows for `{Concern}Extensions` and static feature helpers (`ProblemAccess`, `GradingJob`); AR-05 allows feature helpers as domain types; NM-10 mirrors the full source path and requires one integration class per slice — check tightened and probe-tested |
+| 1.6 | 2026-12-06 | Code-review fixes for 2.2 become rules: DM-09 (row-spanning limits under an advisory lock, deterministic race test), DM-10 (`Truncate`, surrogate-safe), QY-03 paging overflow, EP-02 rows for `Unauthorized` (401 + challenge), `Forbidden` (403), `Unavailable` (503) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

@@ -52,6 +52,13 @@ public static class CreateRun
                     return Result.Failure<Guid>(UserErrors.NotProvisioned);
                 }
 
+                // Before anything is created: a signed-in run needs the same permission as a Submit (fails closed).
+                IReadOnlySet<string> permissions = await permissionProvider.GetForExternalIdAsync(userContext.ExternalId, cancellationToken);
+                if (!permissions.Contains(Permissions.SubmissionsCreate))
+                {
+                    return Result.Failure<Guid>(SubmissionErrors.NotAllowed);
+                }
+
                 userId = signedInUserId;   // a signed-in caller's run is theirs: only they can read it back
             }
 
@@ -106,6 +113,7 @@ public static class CreateRun
             .Produces<Response>(StatusCodes.Status202Accepted)
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status429TooManyRequests)
             .WithTags(Tags.Submissions);

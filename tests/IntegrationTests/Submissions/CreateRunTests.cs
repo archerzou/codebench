@@ -54,6 +54,8 @@ public sealed class CreateRunTests(IntegrationTestWebAppFactory factory) : BaseI
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         (await response.Content.ReadAsStringAsync()).ShouldContain("Submissions.SignInRequired");
+        // A handler-made 401 carries the same challenge as the JwtBearer middleware's (RFC 7235 §3.1).
+        response.Headers.WwwAuthenticate.ShouldHaveSingleItem().Scheme.ShouldBe("Bearer");
     }
 
     [Fact]
@@ -89,5 +91,25 @@ public sealed class CreateRunTests(IntegrationTestWebAppFactory factory) : BaseI
         User user = await CreateUserAsync();
         client.DefaultRequestHeaders.Authorization = new("Bearer", TestJwt.Create(user.ExternalId));
         (await client.PostAsJsonAsync("runs", new { problemId, code = SubmissionsApi.Code })).StatusCode.ShouldBe(HttpStatusCode.Accepted);
+    }
+
+    [Fact]
+    public async Task CreateRun_Should_Return403AndQueueNothing_When_SignedInUserIsDisabled()
+    {
+        await SeedProblemsAsync();
+        Guid problemId = await ProblemIdAsync("sum-of-evens");
+        User user = await SignInAsNewUserAsync();
+        await WithDbAsync(async db =>
+        {
+            User tracked = await db.Users.SingleAsync(u => u.Id == user.Id);
+            tracked.Disable();
+            return await db.SaveChangesAsync();
+        });
+
+        HttpResponseMessage response = await HttpClient.PostAsJsonAsync("runs", new { problemId, code = SubmissionsApi.Code });
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync()).ShouldContain("Submissions.NotAllowed");
+        (await WithDbAsync(db => db.Submissions.AnyAsync(s => s.UserId == user.Id))).ShouldBeFalse();
     }
 }

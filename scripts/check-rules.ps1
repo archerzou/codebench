@@ -171,6 +171,9 @@ Report 'DM-04' 'No DateTime.Now/UtcNow outside DateTimeProvider' (Find ($srcFile
 # DM-05 no persistence attributes on entities
 Report 'DM-05' 'No [Table]/[Column]/[Key]/[MaxLength]/[Required] in Features' (Find (Get-SourceFiles $features) '\[(Table|Column|Key|MaxLength|Required|ForeignKey)\b')
 
+# DM-10 capped text cut with the surrogate-safe Truncate, never a raw range up to a Max* constant
+Report 'DM-10' 'Capped text uses StringExtensions.Truncate' (Find ($srcFiles | Where-Object { $_.Name -ne 'StringExtensions.cs' }) '\[\.\.\s*Max\w*\]|\.Substring\(\s*0\s*,\s*Max\w*\)' -CaseSensitive)
+
 Write-Host "`n== Errors & endpoints" -ForegroundColor White
 
 # EP-01 no exceptions for expected failures in slices

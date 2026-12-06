@@ -12,7 +12,7 @@ public sealed class PagedList<T>
 
     public int TotalCount { get; init; }
 
-    public bool HasNextPage => Page * PageSize < TotalCount;
+    public bool HasNextPage => (long)Page * PageSize < TotalCount;
 
     public bool HasPreviousPage => Page > 1;
 
@@ -22,12 +22,20 @@ public sealed class PagedList<T>
         int pageSize,
         CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
+
         int totalCount = await query.CountAsync(cancellationToken);
 
-        List<T> items = await query
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToListAsync(cancellationToken);
+        // (page - 1) * pageSize in long: in int, page=2147483647 wraps to a negative offset. A page past the last row
+        // (or past int range, which no table here reaches) is simply empty.
+        long offset = (page - 1L) * pageSize;
+        List<T> items = offset >= totalCount
+            ? []
+            : await query
+                .Skip((int)offset)
+                .Take(pageSize)
+                .ToListAsync(cancellationToken);
 
         return new PagedList<T>
         {

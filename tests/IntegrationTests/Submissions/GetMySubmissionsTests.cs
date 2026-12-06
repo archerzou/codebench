@@ -29,4 +29,19 @@ public sealed class GetMySubmissionsTests(IntegrationTestWebAppFactory factory) 
         HttpClient.DefaultRequestHeaders.Authorization = null;
         (await HttpClient.GetAsync("me/submissions")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
+
+    [Theory]
+    [InlineData("page=2147483647&pageSize=20")]
+    [InlineData("page=107374183&pageSize=20")]
+    public async Task GetMySubmissions_Should_ReturnAnEmptyPage_When_PageIsBeyondIntOffsets(string paging)
+    {
+        await SignInAsNewUserAsync();
+
+        HttpResponseMessage response = await HttpClient.GetAsync($"me/submissions?{paging}");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        PagedList<GetMySubmissions.Response>? page = await response.Content.ReadFromJsonAsync<PagedList<GetMySubmissions.Response>>(TestJson.Options);
+        page!.Items.ShouldBeEmpty();
+        page.HasNextPage.ShouldBeFalse();
+    }
 }

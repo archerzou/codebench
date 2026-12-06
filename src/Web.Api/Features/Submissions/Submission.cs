@@ -143,6 +143,6 @@ public sealed class Submission : Entity
             return null;
         }
 
-        return output.Length <= MaxCompilerOutputLength ? output : output[..MaxCompilerOutputLength];
+        return output.Truncate(MaxCompilerOutputLength);
     }
 }

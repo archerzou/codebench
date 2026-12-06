@@ -75,22 +75,38 @@ public sealed class CreateRunHandlerTests : BaseHandlerTest
     }
 
     [Theory]
-    [InlineData(Plan.Free, false, false)]
-    [InlineData(Plan.Pro, false, true)]
-    [InlineData(Plan.Pro, true, false)]
-    public async Task Handle_Should_OnlyRunProProblems_When_CallerCanOpenThem(Plan plan, bool disabled, bool accepted)
+    [InlineData(Plan.Free, false)]
+    [InlineData(Plan.Pro, true)]
+    public async Task Handle_Should_OnlyRunProProblems_When_CallerCanOpenThem(Plan plan, bool accepted)
     {
         using ApplicationDbContext db = CreateDbContext();
         Problem problem = await AddAsync(db, Content("top-k-words", isFree: false));
-        (_, IUserContext caller) = await SignedInAsync(db, Role.Learner, plan, disabled);
+        (_, IUserContext caller) = await SignedInAsync(db, Role.Learner, plan);
 
         Result<Guid> result = await HandleAsync(db, caller, problem.Id);
 
         result.IsSuccess.ShouldBe(accepted);
         if (!accepted)
         {
-            result.Error.Code.ShouldBe("Problems.NotFound");
+            result.Error.Code.ShouldBe("Problems.NotFound");   // a Pro problem isn't leaked to a free user (EP-02)
         }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_Should_RejectBeforeQueueing_When_SignedInUserIsDisabled(bool isFree)
+    {
+        using ApplicationDbContext db = CreateDbContext();
+        Problem problem = await AddAsync(db, Content("some-problem", isFree: isFree));
+        (_, IUserContext caller) = await SignedInAsync(db, Role.Learner, Plan.Pro, disabled: true);
+
+        Result<Guid> result = await HandleAsync(db, caller, problem.Id);
+
+        result.Error.Code.ShouldBe("Submissions.NotAllowed");
+        result.Error.Type.ShouldBe(ErrorType.Forbidden);
+        (await db.Submissions.AnyAsync()).ShouldBeFalse();
+        (await db.OutboxMessages.AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]

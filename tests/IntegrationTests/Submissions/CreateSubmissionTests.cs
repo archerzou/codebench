@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using CodeBench.Contracts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Web.Api.Database;
 using Web.Api.Features.Submissions;
 using Web.Api.Features.Users;
 
@@ -72,5 +75,42 @@ public sealed class CreateSubmissionTests(IntegrationTestWebAppFactory factory) 
         HttpResponseMessage response = await HttpClient.PostAsJsonAsync("submissions", new { problemId, code = SubmissionsApi.Code });
 
         response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task CreateSubmission_Should_NeverExceedTwoInFlight_When_RequestsRace()
+    {
+        await SeedProblemsAsync();
+        Guid problemId = await ProblemIdAsync("sum-of-evens");
+        User user = await SignInAsNewUserAsync();
+
+        // Deterministic race: hold the user's lock with a not-yet-committed Submit (one slot left once it commits).
+        // Two requests start meanwhile. With the lock they wait, then run one at a time: one 202, one 409.
+        // Without it, both count 0 immediately (the held row is invisible) and both insert: 3 in flight.
+        using IServiceScope scope = Factory.Services.CreateScope();
+        ApplicationDbContext holder = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await using (IDbContextTransaction held = await holder.Database.BeginTransactionAsync())
+        {
+            string key = CreateSubmission.InFlightLockKey(user.Id);
+            await holder.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))");
+            holder.Submissions.Add(Submission.Create(user.Id, problemId, 1, SubmissionKind.Submit, SubmissionsApi.Code, DateTime.UtcNow));
+            await holder.SaveChangesAsync();
+
+            var body = new { problemId, code = SubmissionsApi.Code };
+            Task<HttpResponseMessage> first = HttpClient.PostAsJsonAsync("submissions", body);
+            Task<HttpResponseMessage> second = HttpClient.PostAsJsonAsync("submissions", body);
+            await Task.Delay(TimeSpan.FromMilliseconds(500));
+            first.IsCompleted.ShouldBeFalse();    // both are waiting on the lock, not racing past the count
+            second.IsCompleted.ShouldBeFalse();
+
+            await held.CommitAsync();
+            using HttpResponseMessage firstResponse = await first;
+            using HttpResponseMessage secondResponse = await second;
+
+            new[] { firstResponse.StatusCode, secondResponse.StatusCode }.Order()
+                .ShouldBe([HttpStatusCode.Accepted, HttpStatusCode.Conflict]);
+        }
+
+        (await WithDbAsync(db => db.Submissions.CountAsync(s => s.UserId == user.Id))).ShouldBe(CreateSubmission.MaxInFlight);
     }
 }
