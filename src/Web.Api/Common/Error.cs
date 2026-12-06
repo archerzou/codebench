@@ -35,4 +35,10 @@ public record Error
 
     public static Error Unavailable(string code, string description) =>
         new(code, description, ErrorType.Unavailable);
+
+    public static Error Unauthorized(string code, string description) =>
+        new(code, description, ErrorType.Unauthorized);
+
+    public static Error Forbidden(string code, string description) =>
+        new(code, description, ErrorType.Forbidden);
 }

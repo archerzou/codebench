@@ -1,7 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Web.Api.Common;
 using Web.Api.Features.Problems;
+using Web.Api.Features.Progress;
+using Web.Api.Features.Submissions;
 using Web.Api.Features.Users;
+using Web.Api.Messaging;
 
 namespace Web.Api.Database;
 
@@ -17,6 +20,14 @@ public sealed class ApplicationDbContext(
     public DbSet<Problem> Problems { get; set; }
 
     public DbSet<TestCase> TestCases { get; set; }
+
+    public DbSet<Submission> Submissions { get; set; }
+
+    public DbSet<SubmissionTestResult> SubmissionTestResults { get; set; }
+
+    public DbSet<UserProblemProgress> UserProblemProgress { get; set; }
+
+    public DbSet<OutboxMessage> OutboxMessages { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

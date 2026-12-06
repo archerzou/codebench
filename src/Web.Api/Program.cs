@@ -6,6 +6,7 @@ using Web.Api;
 using Web.Api.Authentication;
 using Web.Api.Common.Endpoints;
 using Web.Api.Common.Extensions;
+using Web.Api.Common.OpenApi;
 using Web.Api.Database;
 using Web.Api.Database.Seeding;
 
@@ -60,6 +61,9 @@ app.MapHealthChecks("health", new HealthCheckOptions
 {
     ResponseWriter = UIResponseWriter.WriteHealthCheckUIResponse
 });
+
+// First, so logging and the per-IP rate limits see the client address Traefik forwarded (2.2.4).
+app.UseForwardedHeaders();
 
 app.UseSecurityHeaders();
 

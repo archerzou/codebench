@@ -44,6 +44,9 @@ public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program
         // Relax rate limiting so the test suite is not throttled.
         builder.UseSetting("RateLimiting:Global:PermitLimit", "100000");
         builder.UseSetting("RateLimiting:Authentication:PermitLimit", "100000");
+        builder.UseSetting("RateLimiting:Submissions:PermitLimit", "100000");
+        builder.UseSetting("RateLimiting:AnonymousRuns:PermitLimit", "100000");
+        builder.UseSetting("RateLimiting:Runs:PermitLimit", "100000");
 
         builder.ConfigureTestServices(services =>
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

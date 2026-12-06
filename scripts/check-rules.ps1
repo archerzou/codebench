@@ -171,6 +171,9 @@ Report 'DM-04' 'No DateTime.Now/UtcNow outside DateTimeProvider' (Find ($srcFile
 # DM-05 no persistence attributes on entities
 Report 'DM-05' 'No [Table]/[Column]/[Key]/[MaxLength]/[Required] in Features' (Find (Get-SourceFiles $features) '\[(Table|Column|Key|MaxLength|Required|ForeignKey)\b')
 
+# DM-10 capped text cut with the surrogate-safe Truncate, never a raw range up to a Max* constant
+Report 'DM-10' 'Capped text uses StringExtensions.Truncate' (Find ($srcFiles | Where-Object { $_.Name -ne 'StringExtensions.cs' }) '\[\.\.\s*Max\w*\]|\.Substring\(\s*0\s*,\s*Max\w*\)' -CaseSensitive)
+
 Write-Host "`n== Errors & endpoints" -ForegroundColor White
 
 # EP-01 no exceptions for expected failures in slices
@@ -382,18 +385,31 @@ $nm09 = Get-ChildItem $migrationDir -Filter '*.cs' -ErrorAction SilentlyContinue
     ForEach-Object { "migration '$_'  expected Phase{N}[A]_{Words_With_Underscores}" }
 Report 'NM-09' 'Migrations named Phase{N}_{Words}' $nm09
 
-# NM-10 test classes contain tests; unit test classes point at something real, in the mirrored folder
+# NM-10 test classes contain tests and sit in a folder that mirrors src/Web.Api (full relative path, not just the leaf):
+#   unit:        {Feature}/{UseCase}(Handler|Validator)Tests  or  {SrcFolder...}/{Type}Tests   (Abstractions/ = helpers)
+#   integration: {Feature}/{UseCase}Tests (one class per slice)  or  {SrcFolder...}/{Concern}Tests
 $unitRoot = Join-Path $root 'tests\Web.Api.UnitTests'
+$integrationRoot = Join-Path $root 'tests\IntegrationTests'
 $nm10 = @()
 foreach ($f in ($testFiles | Where-Object { $_.Name -clike '*Tests.cs' })) {
     if (-not (Select-String -Path $f.FullName -Pattern '^\s*\[(Fact|Theory)\b' -CaseSensitive -Quiet)) { $nm10 += "$(Rel $f)  has no [Fact]/[Theory]" }
-    if (-not $f.FullName.StartsWith("$unitRoot\")) { continue }
+    $projectRoot = @($unitRoot, $integrationRoot) | Where-Object { $f.FullName.StartsWith("$_\") } | Select-Object -First 1
+    if (-not $projectRoot) { continue }
+    $relDir = (Split-Path $f.FullName -Parent).Substring($projectRoot.Length).TrimStart([char]92)
     $target = $f.BaseName -creplace 'Tests$', ''
-    $folder = Split-Path (Split-Path $f.FullName -Parent) -Leaf
-    $slice = $target -creplace '(Handler|Validator)$', ''
-    $matchesType = @(Get-SourceFiles $api | Where-Object { $_.BaseName -ceq $target -and (Split-Path (Split-Path $_.FullName -Parent) -Leaf) -ceq $folder }).Count -gt 0
-    $matchesSlice = ($target -cmatch '(Handler|Validator)$') -and (Test-Path (Join-Path $features "$folder\$slice.cs"))
-    if (-not ($matchesType -or $matchesSlice)) { $nm10 += "$(Rel $f)  no '$target' (type) or '$slice' (slice) in a src folder named '$folder'" }
+    $featureDir = Join-Path $features $relDir
+    $isFeature = $relDir -and (Test-Path $featureDir)
+    $srcDirs = @((Join-Path $api $relDir), $featureDir) | Where-Object { $relDir -and (Test-Path $_) }
+    if (-not $srcDirs) { $nm10 += "$(Rel $f)  folder '$relDir' mirrors nothing under src/Web.Api (or src/Web.Api/Features)"; continue }
+    if ($projectRoot -eq $unitRoot) {
+        $slice = $target -creplace '(Handler|Validator)$', ''
+        $matchesType = @($srcDirs | Where-Object { Test-Path (Join-Path $_ "$target.cs") }).Count -gt 0
+        $matchesSlice = ($target -cmatch '(Handler|Validator)$') -and $isFeature -and (Test-Path (Join-Path $featureDir "$slice.cs"))
+        if (-not ($matchesType -or $matchesSlice)) { $nm10 += "$(Rel $f)  no '$target' (type) or '$slice' (slice) in src/Web.Api/[Features/]$relDir" }
+    }
+    elseif ($isFeature -and -not (Test-Path (Join-Path $featureDir "$target.cs"))) {
+        $nm10 += "$(Rel $f)  integration tests in a feature folder are one class per slice: no slice '$target' in Features/$relDir"
+    }
 }
 Report 'NM-10' 'Test files mirror what they test' $nm10
 

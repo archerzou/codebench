@@ -62,10 +62,7 @@ public static class GetProblems
 #pragma warning disable CA1308
             string? search = query.Q?.Trim().ToLowerInvariant();
 #pragma warning restore CA1308
-            if (search is { Length: > MaxSearchLength })
-            {
-                search = search[..MaxSearchLength];
-            }
+            search = search?.Truncate(MaxSearchLength);
 
             string sort = query.Sort is not null && Sorts.TryGetValue(query.Sort.Trim(), out string? known) ? known : Recommended;
 

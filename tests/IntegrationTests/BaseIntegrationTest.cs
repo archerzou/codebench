@@ -57,6 +57,22 @@ public abstract class BaseIntegrationTest
         await scope.ServiceProvider.GetRequiredService<ProblemSeeder>().SeedAsync(RepositoryPaths.Problems, CancellationToken.None);
     }
 
+    /// <summary>The id of a seeded problem (call <see cref="SeedProblemsAsync"/> first).</summary>
+    protected async Task<Guid> ProblemIdAsync(string slug)
+    {
+        using IServiceScope scope = Factory.Services.CreateScope();
+        ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        return await db.Problems.Where(p => p.Slug == slug).Select(p => p.Id).SingleAsync();
+    }
+
+    /// <summary>Runs <paramref name="action"/> against a fresh scoped <see cref="ApplicationDbContext"/> (arrange / assert on the database).</summary>
+    protected async Task<T> WithDbAsync<T>(Func<ApplicationDbContext, Task<T>> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        using IServiceScope scope = Factory.Services.CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>());
+    }
+
     /// <summary>Signs in as a new user with the given role and plan.</summary>
     protected async Task<User> SignInAsync(Role role, Plan plan = Plan.Free)
     {

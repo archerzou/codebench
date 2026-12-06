@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Web.Api.Database;
@@ -11,6 +12,9 @@ public abstract class BaseHandlerTest
     {
         DbContextOptions<ApplicationDbContext> options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase($"vertical-slice-{Guid.NewGuid()}")
+            // Handlers may open a transaction (e.g. CreateSubmission's per-user lock). InMemory has none and no concurrent
+            // writers; locking and atomicity are covered by the Postgres integration tests instead.
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
 
         return new ApplicationDbContext(options, domainEventsDispatcher ?? Substitute.For<IDomainEventsDispatcher>());

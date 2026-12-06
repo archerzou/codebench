@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.1 · **Last updated:** 2026-11-19 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.6 · **Last updated:** 2026-12-06 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -119,7 +119,8 @@ Npgsql against the **in-sandbox** Postgres. Never `Web.Api`, never `Worker`.
 ### AR-05 🔴 No cross-feature slice coupling
 
 A slice may use `Common`, `Database`, `Messaging`, `Authentication`, `Authorization` and another
-feature's **domain types** (entity, `{Entity}Errors`, domain events, `{Feature}CacheKeys`). It must
+feature's **domain types** (entity, `{Entity}Errors`, domain events, `{Feature}CacheKeys`, and static feature
+helpers such as `ProblemAccess` — see NM-06). It must
 **never** use another feature's `Command` / `Query` / `Handler` / `Validator` / `Endpoint` / `Response`.
 
 ```csharp
@@ -154,6 +155,24 @@ They communicate only through NATS and the records in `src/Contracts`.
 | Permissions, role → permission loading | `Web.Api/Authorization/` |
 
 `Common/Messaging` is the in-process CQRS interfaces. Do not put NATS code there.
+
+**Placement map — where a new file goes** (decided 2026-12-06, structure review before Phase 2.3):
+
+| New code | Folder | Examples |
+|---|---|---|
+| A use case | `Features/{Feature}/{UseCase}.cs` (VS-01) | `CreateRun`, `GetMySubmissions` |
+| Entity, enum, `{Entity}Errors`, domain event, `{Feature}CacheKeys` | `Features/{Feature}/` | `Submission`, `Verdict`, `SubmissionErrors` |
+| A rule or builder shared by slices (static, no DI) | `Features/{Feature}/` — the feature that owns the concept | `ProblemAccess`, `GradingJob`, `GraderKindExtensions` |
+| Primitives every slice uses | `Common/` (root) | `Result`, `Error`, `Entity`, `PagedList<T>`, `JsonText` |
+| Endpoint plumbing (filters, `IEndpoint`, `Tags`, endpoint extensions) | `Common/Endpoints/` | `IdempotencyFilter`, `EndpointExtensions` |
+| Registration/pipeline extensions, **one class per concern** | `Common/Extensions/{Concern}Extensions.cs` | `CorsExtensions`, `RateLimitingExtensions`, `OpenTelemetryExtensions`, `ResultExtensions` |
+| OpenAPI document + UI | `Common/OpenApi/` | `OpenApiExtensions`, `BearerSecuritySchemeTransformer` |
+| Middleware / decorators / caching helpers | `Common/Middleware/`, `Common/Behaviors/`, `Common/Caching/` | `SecurityHeadersMiddleware`, `HybridCacheExtensions` |
+| Anything EF: context, configurations, migrations + their helpers, seeders | `Database/…` | `MigrationExtensions`, `MigrateCommand`, `ProblemSeeder` |
+
+No catch-all classes (`ServiceCollectionExtensions`, `ApplicationBuilderExtensions`, `Helpers`, `Utils`) and no
+non-extension types in `Common/Extensions/`. No `Infrastructure` folder anywhere — in `src/` or `tests/` (AR-01
+vocabulary).
 
 ---
 
@@ -342,6 +361,26 @@ writes a new bundle. Submissions record `ProblemVersion`.
 
 ---
 
+### DM-09 🔴 Limits that span rows are checked under a lock
+
+"Count, then insert" rules (≤ 2 Submits in flight per user, future quotas) race: Postgres doesn't serialise two
+`INSERT`s, so concurrent requests all see the old count. Open a transaction, take
+`db.Database.AcquireForTransactionAsync(key)` (`pg_advisory_xact_lock`, `Database/AdvisoryLocks`) with a key
+scoped to what the limit counts (`{Slice}.{Name}LockKey(userId)`), then count, insert, save, commit. Prefer a unique
+index where one can express the rule. Test it with a **deterministic** race (hold the lock with uncommitted rows,
+start two requests, commit, expect one success) — a burst of parallel requests passes even without the lock
+(found 2026-12-06).
+
+---
+
+### DM-10 🟡 Capped text is cut with `Truncate`
+
+Stored text with a length cap (messages, compiler output, errors, search terms) is cut with
+`StringExtensions.Truncate`, which never leaves a lone high surrogate. Never `value[..max]`.
+**Check:** `check-rules.ps1` DM-10 (`[..Max…]` / `Substring(0, Max…)` outside `StringExtensions.cs`).
+
+---
+
 # Part 4 — Query & Caching Rules (QY)
 
 ### QY-01 🔴 Queries project to the nested `Response`
@@ -372,7 +411,8 @@ No `.ToList()` / `.AsEnumerable()` before `Where` / `OrderBy` / `Skip` / `Take`.
 ### QY-03 🟠 List endpoints return `PagedList<T>` with a capped page size
 
 Search + filter + sort + page, `pageSize` clamped (≤ 100). Sort keys are an allow-list, never a raw
-column name from the query string.
+column name from the query string. Clamp `page` to ≥ 1 only — `PagedList.CreateAsync` does the offset in `long`
+and returns an empty page past the end (`page=2147483647` must be a 200, not a wrapped negative offset).
 
 ---
 
@@ -421,6 +461,12 @@ Codes are `"{FeaturePlural}.{Reason}"`: `Problems.NotFound`, `Submissions.TooMan
 | `NotFound` | 404 | resource missing **or not visible to the caller** (don't leak existence) |
 | `Conflict` | 409 | concurrency, duplicate, illegal state transition, publish without validation |
 | `Failure` | 500 | unexpected failure surfaced as a result |
+| `Unauthorized` | 401 | an anonymous caller on an anonymous-allowed endpoint must sign in for this case; `CustomResults` adds `WWW-Authenticate: Bearer` |
+| `Forbidden` | 403 | signed in but lacking the permission an anonymous-allowed endpoint checks in its handler (e.g. disabled account on `POST /runs`) |
+| `Unavailable` | 503 | a dependency or setting the request needs is missing (e.g. unset webhook secret) |
+
+401/403 from `RequireAuthorization`/`HasPermission` come from the auth middleware; the two error types are only for
+endpoints that must stay `AllowAnonymous` and decide in the handler.
 
 ---
 
@@ -981,7 +1027,9 @@ downstream (found and fixed in `RequestContextLoggingMiddleware`, 2026-11-19).
 | `{Name}Seeder` | seeder | `Database/Seeding/` | `ProblemSeeder`, `RoleSeeder` |
 | `{Name}Options` (+ `const string SectionName`) | bound configuration | next to its consumer | `ClerkOptions`, `SandboxOptions` |
 | `{Name}Middleware` | ASP.NET middleware | `Common/Middleware/`, `Authentication/` | `UserResolutionMiddleware` |
-| `{Name}Extensions` | static extension methods | next to what they extend | `AuthenticationExtensions` |
+| `{Name}Extensions` | static extension methods | next to what they extend | `AuthenticationExtensions`, `GraderKindExtensions` |
+| `{Concern}Extensions` | DI/pipeline registration for one concern | `Common/Extensions/` (AR-07 map) | `CorsExtensions`, `RateLimitingExtensions` |
+| `{Concept}` (static, no DI) | a domain rule or builder shared by a feature's slices; may be used by other features as a domain type (AR-05). Pure, or takes `ApplicationDbContext` / providers as parameters. Never nests `Command`/`Handler` | `Features/{Feature}/` | `ProblemAccess.CanOpenProAsync`, `GradingJob.For` |
 | `{Name}Publisher` / `{Name}Consumer` | NATS producer / consumer (hosted) | `Messaging/` (API), `src/Worker` | `OutboxPublisher`, `GradeResultConsumer` |
 | `{Name}Provider` / `{Name}Validator` | injectable source of X / pure check | `Authorization/`, `Authentication/` | `PermissionProvider`, `AuthorizedPartyValidator` |
 | `{Name}Decorator` | handler decorator | `Common/Behaviors/` | `ValidationDecorator` |
@@ -1043,14 +1091,18 @@ resource (`/admin/problems/{id}/publish`). Route parameters and query parameters
 |---|---|---|
 | Handler unit test | `tests/Web.Api.UnitTests/{Feature}/{UseCase}HandlerTests.cs` | `{UseCase}HandlerTests` |
 | Validator unit test | `tests/Web.Api.UnitTests/{Feature}/{UseCase}ValidatorTests.cs` | `{UseCase}ValidatorTests` |
-| Other unit test | `tests/Web.Api.UnitTests/{SrcFolder}/{TypeName}Tests.cs` | `{TypeName}Tests` |
-| Integration (slice) | `tests/IntegrationTests/{Feature}/{UseCase}Tests.cs` | `{UseCase}Tests` |
-| Integration (cross-cutting) | `tests/IntegrationTests/{SrcFolder}/{Concern}Tests.cs` | e.g. `ClerkTokenValidationTests` |
+| Other unit test | `tests/Web.Api.UnitTests/{SrcPath}/{TypeName}Tests.cs` — the **full** path under `src/Web.Api` | `Database/Seeding/ProblemEnumsTests`, `Common/JsonTextTests` |
+| Integration (slice) | `tests/IntegrationTests/{Feature}/{UseCase}Tests.cs` | `CreateRunTests`, `GetSubmissionTests` |
+| Integration (cross-cutting) | `tests/IntegrationTests/{SrcPath}/{Concern}Tests.cs` | `Authentication/ClerkTokenValidationTests`, `Common/CorsTests`, `Database/SubmissionPersistenceTests` |
 | Architecture | `tests/ArchitectureTests/{Area}/{Topic}Tests.cs` | `BoundaryTests` |
-| Test helpers | no `Tests` suffix | `TestJwt`, `BaseIntegrationTest` |
+| Test helpers | no `Tests` suffix; project-wide in the base class, feature-wide next to the tests | `TestJwt`, `BaseIntegrationTest.WithDbAsync`, `Submissions/SubmissionsApi`, `Submissions/SubmissionTestData` |
 
-One test class per use case, not one per feature — the same unit as the slice (VS-01).
-**Check:** every `*Tests.cs` declares a class of the same name (NM-01) and contains at least one test.
+One test class per use case, not one per feature — the same unit as the slice (VS-01). Feature folders in
+`Features/` drop the `Features/` prefix in `tests/` (`Problems/`, not `Features/Problems/`).
+**Check:** every `*Tests.cs` contains at least one test; in the unit and integration projects its folder must
+exist under `src/Web.Api` or `src/Web.Api/Features` (full relative path, so `Seeding/` or `Infrastructure/` fail);
+a unit test names a type in that folder or a slice + `Handler`/`Validator`; an integration test in a feature folder
+names a slice there (probe-tested 2026-12-06).
 
 ---
 
@@ -1203,6 +1255,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 - [ ] DM-03/05  Config in Database/Configurations · no attributes on entities
 - [ ] DM-04     IDateTimeProvider, not DateTime.UtcNow
 - [ ] DM-06     Migration created via tooling, applied ones untouched
+- [ ] DM-09/10  Row-spanning limits under an advisory lock (deterministic race test) · capped text via Truncate
 
 ## Queries & caching
 - [ ] QY-01/02  Projection to Response · no client-side evaluation
@@ -1270,8 +1323,10 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.0 | 2026-11-18 | Initial rulebook for CodeBench: VSA template conventions + guide 00–09 boundaries + frontend standards; `scripts/check-rules.ps1` |
 | 1.1 | 2026-11-19 | Part 12 Naming (NM-01…NM-14) + 10 automated checks; `.editorconfig` naming enforced (IDE1006); XC-02 check fixed (was vacuous: `#` lines skipped, `tests/` not scanned); TS-02 points to NM-11; KD-01 closed |
 | 1.2 | 2026-11-22 | Frontend stack adds shadcn/ui, lucide-react, zustand: FE-15 (zustand = client UI state only), FE-16 (shadcn vendored + re-skinned via the token bridge), FE-17 (lucide named imports); FE-02 tree, FE-09/FE-11/NM-13 updated; KD-07 (`components/ui/` naming exception); RA-05 also rejects devtools hooks; check-rules FE-11/15/17 |
-| 1.4 | 2026-11-25 | FE-18 one brand: mark + icons from `docs/design/brand/` (favicon, apple-touch-icon, `Wordmark` geometry); check-rules FE-18 (probe-tested) |
 | 1.3 | 2026-11-23 | FE-13 extended: Astro uses Tailwind v4 via `@tailwindcss/vite`, the same `tokens.css` by relative import, `.astro` components mirroring the app's variants, `lucide-static`, no client framework; additional Docker build contexts; check-rules FE-11 + FE-13 cover `apps/marketing` |
+| 1.4 | 2026-11-25 | FE-18 one brand: mark + icons from `docs/design/brand/` (favicon, apple-touch-icon, `Wordmark` geometry); check-rules FE-18 (probe-tested) |
+| 1.5 | 2026-12-06 | Structure review before Phase 2.3: AR-07 placement map (where a new file goes; no catch-all extension classes, no `Infrastructure` folders); NM-06 rows for `{Concern}Extensions` and static feature helpers (`ProblemAccess`, `GradingJob`); AR-05 allows feature helpers as domain types; NM-10 mirrors the full source path and requires one integration class per slice — check tightened and probe-tested |
+| 1.6 | 2026-12-06 | Code-review fixes for 2.2 become rules: DM-09 (row-spanning limits under an advisory lock, deterministic race test), DM-10 (`Truncate`, surrogate-safe), QY-03 paging overflow, EP-02 rows for `Unauthorized` (401 + challenge), `Forbidden` (403), `Unavailable` (503) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

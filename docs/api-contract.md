@@ -14,10 +14,10 @@ against build plan §1.6/§2.2, guides 02/09 and `src/Contracts` (subjects and v
 | GET | `/problems/{slug}` | – | `ProblemDetail` (statement, starter, signature, limits, **visible** tests, hidden count) · 404 `Problems.NotFound` if missing, not Published, or Pro and the caller isn't Pro/staff | anonymous; non-free problems: `plan = pro` or `admin:access` | `Problems/GetProblem` | 1 |
 | GET | `/me` | – | `{ id, email, role, plan, permissions[] }` | signed in | `Users/GetMe` | 1 |
 | POST | `/webhooks/clerk` | Svix-signed Clerk event (`user.created` / `user.updated` / `user.deleted`; others ignored) | 204 applied or ignored · 400 bad signature / payload · 503 `Clerk:WebhookSecret` unset | signature | `Users/HandleClerkWebhook` | 1 |
-| POST | `/runs` | `{ problemId, code }` | 202 `{ id }`, `Location: /submissions/{id}` | anonymous for free problems (`anonymous-runs` limit); non-free problems need sign-in (anonymous → 401) | `Submissions/CreateRun` | 2 |
-| POST | `/submissions` | `{ problemId, code }` | 202 `{ id }` | signed in (`submissions` limit, ≤ 2 in flight) | `Submissions/CreateSubmission` | 2 |
-| GET | `/submissions/{id}` | – | `SubmissionResult` | owner only (foreign id → 404); anonymous runs readable by their unguessable id | `Submissions/GetSubmission` | 2 |
-| GET | `/me/submissions` | `problemId, page` | `PagedList<SubmissionSummary>` | signed in | `Submissions/GetMySubmissions` | 2 |
+| POST | `/runs` | `{ problemId, code }` (code not blank, ≤ 64 000) | 202 `{ id }`, `Location: /submissions/{id}` · 400 validation · 401 `Submissions.SignInRequired` (with `WWW-Authenticate: Bearer`) · 403 `Submissions.NotAllowed` (signed in without `submissions:create`, i.e. disabled) · 404 `Problems.NotFound` (not Published, or Pro and the caller isn't Pro/staff) · 409 reused `Idempotency-Key` · 429 | anonymous for free problems (`anonymous-runs`: 5/min per IP; signed in: 20/min per user); non-free problems need sign-in | `Submissions/CreateRun` | 2 |
+| POST | `/submissions` | `{ problemId, code }` (code not blank, ≤ 64 000) | 202 `{ id }`, `Location: /submissions/{id}` · 400 validation · 404 `Problems.NotFound` · 409 `Submissions.TooManyInFlight` (2 Submits Pending/Running; checked under a per-user lock, so concurrent requests can't overshoot) or reused `Idempotency-Key` · 429 | `submissions:create` (disabled → 403; `submissions`: 10/min per user) | `Submissions/CreateSubmission` | 2 |
+| GET | `/submissions/{id}` | – | `SubmissionResult` · 404 `Submissions.NotFound` | owner with `submissions:read-own` (foreign id → 404); anonymous runs readable by their unguessable id | `Submissions/GetSubmission` | 2 |
+| GET | `/me/submissions` | `problemId?`, `page` (≥ 1; any page past the end, up to `int` max, is an empty page), `pageSize` (1–100, default 20) | `PagedList<SubmissionSummary>`, newest first, Runs + Submits | `submissions:read-own` | `Submissions/GetMySubmissions` | 2 |
 | GET | `/me/progress` | – | `Progress` | signed in | `Progress/GetProgress` | 7 |
 | GET | `/health` | – | health report (Postgres, Redis, NATS) | anonymous | – | 1 |
 
@@ -36,12 +36,17 @@ SubmissionResult { id, problemId, problemVersion, kind (Run|Submit),
                    verdict? (Accepted|WrongAnswer|CompileError|Timeout|BudgetExceeded|InternalError),
                    compilerOutput?, createdAt, gradedAt?,
                    tests[] { name, hidden, passed, elapsedMicros, allocatedBytes, message?, details? } }
+                   (tests in problem order; hidden: message is "Hidden test failed." or null, details null;
+                    the submitted code is not echoed)
+SubmissionSummary { id, problemId, problemSlug, problemTitle, problemVersion, kind, status, verdict?,
+                    createdAt, gradedAt? }
 Me               { id, email, role (learner|author|admin), plan (free|pro), permissions[] }
 ```
 
 Enums are camelCase strings everywhere: `track` (algorithms · database · refactoring · architecture ·
 secureCoding · testWriting), `difficulty` (easy · medium · hard), `compare` (exact · unordered ·
-unorderedNested · approx). Errors are `application/problem+json`; an unbindable query value is a 400.
+unorderedNested · approx), `kind` (run · submit), `status` (pending · running · graded · failed), `verdict`
+(accepted · wrongAnswer · compileError · timeout · budgetExceeded · internalError). Errors are `application/problem+json`; an unbindable query value is a 400.
 
 Hidden tests: only `name`, `passed`, timings and a generic message — never args or expected values.
 `ProblemDetail` never contains hidden tests or the reference solution (integration-tested).
