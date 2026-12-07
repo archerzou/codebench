@@ -1,0 +1,122 @@
+using System.Text.Json;
+using CodeBench.Contracts;
+using Microsoft.EntityFrameworkCore;
+using NATS.Client.ObjectStore;
+using NATS.Client.ObjectStore.Models;
+using Web.Api.Common;
+using Web.Api.Database;
+using Web.Api.Features.Problems;
+
+namespace Web.Api.Messaging;
+
+/// <summary>
+/// Writes a problem's current published version to the object store as <c>{slug}/v{version}</c> (2.4, guide 09,
+/// ADR 0005) — the only way graders get tests, hidden ones included. A key is <b>never overwritten</b> (MQ-06): a
+/// published version's content is immutable (DM-08), so an existing key already holds this exact bundle. Creates the
+/// bucket if needed, so it also works in the one-shot <c>--seed</c> run, where <see cref="JetStreamSetup"/> doesn't.
+/// Callers: the seeder, <see cref="ProblemBundleBackfill"/> at start-up, and <c>PublishProblem</c> (Phase 3A).
+/// </summary>
+internal sealed class ProblemBundlePublisher(
+    ApplicationDbContext db,
+    INatsObjContext objectStore,
+    ILogger<ProblemBundlePublisher> logger)
+{
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>The bundle's key, and whether this call wrote it (false: it was already there).</summary>
+    public sealed record PublishedBundle(string Key, bool Written);
+
+    /// <summary>Publishes the bundle of a Published (or Archived) problem's current version.</summary>
+    public async Task<PublishedBundle> PublishAsync(Guid problemId, CancellationToken cancellationToken)
+    {
+        Problem problem = await db.Problems.AsNoTracking().SingleAsync(p => p.Id == problemId, cancellationToken);
+        if (problem.Status == ProblemStatus.Draft)
+        {
+            throw new InvalidOperationException($"Problem '{problem.Slug}' is a draft; only published versions have bundles.");
+        }
+
+        List<TestCase> tests = await db.TestCases.AsNoTracking()
+            .Where(t => t.ProblemId == problemId)
+            .OrderBy(t => t.Order)
+            .ToListAsync(cancellationToken);
+
+        return await WriteIfAbsentAsync(Build(problem, tests), cancellationToken);
+    }
+
+    /// <summary>
+    /// Ensures every non-draft problem's current version has its bundle — problems seeded before bundles existed, and any
+    /// whose write failed earlier (NATS down). Returns the keys written now.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> BackfillAsync(CancellationToken cancellationToken)
+    {
+        List<Guid> problemIds = await db.Problems.AsNoTracking()
+            .Where(p => p.Status != ProblemStatus.Draft)
+            .OrderBy(p => p.Slug)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+
+        List<string> written = [];
+        foreach (Guid problemId in problemIds)
+        {
+            PublishedBundle bundle = await PublishAsync(problemId, cancellationToken);
+            if (bundle.Written)
+            {
+                written.Add(bundle.Key);
+            }
+        }
+
+        return written;
+    }
+
+    /// <summary>The bundle for <paramref name="problem"/>'s current version. Never includes the reference solution.</summary>
+    internal static ProblemBundle Build(Problem problem, IReadOnlyList<TestCase> tests)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+        ArgumentNullException.ThrowIfNull(tests);
+
+        return new ProblemBundle(
+            problem.Slug,
+            problem.Version,
+            problem.GraderKind.ToWireName(),
+            problem.Signature,
+            new BundleLimits(problem.Limits.TimeoutSeconds, problem.Limits.MemoryMb),
+            [.. tests.OrderBy(t => t.Order).Select(t => new BundleTest(
+                t.Name,
+                t.IsHidden,
+                JsonText.Parse(t.ArgsJson),
+                JsonText.ParseOrNull(t.ExpectedJson),
+                t.ExpectedException,
+                JsonNamingPolicy.CamelCase.ConvertName(t.Compare.ToString()),
+                t.TimeBudgetMs,
+                t.AllocBudgetBytes))],
+            problem.Schema,
+            problem.SeedSql,
+            problem.Model,
+            JsonText.ParseOrNull(problem.PlanRulesJson),
+            JsonText.ParseOrNull(problem.MetricsJson));
+    }
+
+    /// <summary>camelCase JSON, the same wire format as the outbox payloads.</summary>
+    internal static byte[] Serialize(ProblemBundle bundle) => JsonSerializer.SerializeToUtf8Bytes(bundle, WireJson);
+
+    private async Task<PublishedBundle> WriteIfAbsentAsync(ProblemBundle bundle, CancellationToken cancellationToken)
+    {
+        INatsObjStore store = await objectStore.CreateObjectStoreAsync(JetStreamSetup.ProblemBundlesBucket(), cancellationToken);
+        string key = Buckets.ProblemBundleKey(bundle.Slug, bundle.Version);
+
+        try
+        {
+            ObjectMetadata existing = await store.GetInfoAsync(key, cancellationToken: cancellationToken);
+            logger.LogDebug("Problem bundle {BundleKey} already present ({Size} bytes); never overwritten", key, existing.Size);
+            return new PublishedBundle(key, Written: false);
+        }
+        catch (NatsObjNotFoundException)
+        {
+            // Absent: write it below.
+        }
+
+        await store.PutAsync(key, Serialize(bundle), cancellationToken);
+        logger.LogInformation("Problem bundle {BundleKey} written ({TestCount} tests)", key, bundle.Tests.Count);
+        return new PublishedBundle(key, Written: true);
+    }
+}
