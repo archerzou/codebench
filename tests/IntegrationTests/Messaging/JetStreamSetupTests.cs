@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CodeBench.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
 using NATS.Client.ObjectStore;
@@ -19,22 +20,29 @@ public sealed class JetStreamSetupTests(IntegrationTestWebAppFactory factory) : 
 
     private INatsObjContext ObjectStore => Factory.Services.GetRequiredService<INatsObjContext>();
 
-    /// <summary>The hosted service runs in the background; give it a moment on a cold container.</summary>
-    private async Task<INatsJSStream> StreamWhenReadyAsync(string name)
+    /// <summary>
+    /// Polls a lookup until it succeeds: the hosted service creates JOBS, RESULTS, then the bucket, in the background.
+    /// (The fixture already waits for it; polling keeps these tests correct on their own.)
+    /// </summary>
+    private static async Task<T> WhenReadyAsync<T>(Func<Task<T>> lookup)
     {
         var clock = Stopwatch.StartNew();
         while (true)
         {
             try
             {
-                return await JetStream.GetStreamAsync(name);
+                return await lookup();
             }
-            catch (NatsJSApiException) when (clock.Elapsed < TimeSpan.FromSeconds(15))
+            catch (NatsException) when (clock.Elapsed < TimeSpan.FromSeconds(15))
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(200));
             }
         }
     }
+
+    private Task<INatsJSStream> StreamWhenReadyAsync(string name) => WhenReadyAsync(() => JetStream.GetStreamAsync(name).AsTask());
+
+    private Task<INatsObjStore> BucketWhenReadyAsync() => WhenReadyAsync(() => ObjectStore.GetObjectStoreAsync(Buckets.ProblemBundles).AsTask());
 
     [Fact]
     public async Task JetStreamSetup_Should_CreateBothWorkQueueStreams_When_TheApiStarts()
@@ -53,9 +61,7 @@ public sealed class JetStreamSetupTests(IntegrationTestWebAppFactory factory) : 
     [Fact]
     public async Task JetStreamSetup_Should_CreateTheProblemBundlesBucket_When_TheApiStarts()
     {
-        await StreamWhenReadyAsync(Streams.Results);   // the bucket is created right after the streams
-
-        INatsObjStore bucket = await ObjectStore.GetObjectStoreAsync(Buckets.ProblemBundles);
+        INatsObjStore bucket = await BucketWhenReadyAsync();   // created after both streams, so poll for it too
 
         bucket.Bucket.ShouldBe(Buckets.ProblemBundles);
     }
@@ -63,7 +69,7 @@ public sealed class JetStreamSetupTests(IntegrationTestWebAppFactory factory) : 
     [Fact]
     public async Task EnsureAsync_Should_BeIdempotent_When_RunAgain()
     {
-        await StreamWhenReadyAsync(Streams.Results);
+        await BucketWhenReadyAsync();   // the last thing EnsureAsync creates
 
         // A restart or a second API instance re-applies the same topology.
         await JetStreamSetup.EnsureAsync(JetStream, ObjectStore, CancellationToken.None);
