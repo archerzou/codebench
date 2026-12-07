@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.6 · **Last updated:** 2026-12-06 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.7 · **Last updated:** 2026-12-07 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -544,13 +544,17 @@ Outbox: `MsgId = outbox id`. Worker results: `MsgId = $"graded-{submissionId}"`.
 ### MQ-03 🔴 Consumers are idempotent and ack last
 
 Process → persist / publish → **then** ack. A redelivered message must be harmless (already `Graded` → ack
-and return). Poison messages stop at `MaxDeliver` and are logged with the submission id.
+and return). Poison messages stop at `MaxDeliver` and are logged with the submission id. Malformed messages are
+terminated, not retried. Treat the worker's output as untrusted: `IsHidden` always comes from our own test cases
+(`Messaging/GradeResultRecorder`).
 
 ---
 
 ### MQ-04 🟠 Outbox claims rows with `FOR UPDATE SKIP LOCKED` inside one transaction
 
 So two API instances never publish the same row; the publish error is stored on the row, not swallowed.
+Publishes are time-boxed (locks are held across them) and a failing row never blocks the rows behind it
+(`Messaging/OutboxPublisher`). Payloads are jsonb's canonical text: consumers parse, never compare bytes.
 
 ---
 
@@ -657,6 +661,16 @@ in the permission handler. First admin only via `Admin:BootstrapEmails`.
 ### SC-05 🟠 Dev-only data stays dev-only
 
 `--seed-demo` refuses outside Development; demo users have `IsDemo = true` and `ExternalId = "seed|…"`.
+
+---
+
+### SC-07 🟠 Each setting lives in exactly one kind of place
+
+`appsettings.json` lists every key the app reads (safe default or empty placeholder); `appsettings.Development.json`
+holds only shared, non-secret localhost defaults; secrets and per-developer values (connection strings, the Clerk
+issuer, webhook secrets) live in user-secrets (dev) or the compose environment (containers). Telemetry: one switch,
+`OTEL_EXPORTER_OTLP_ENDPOINT`, for traces, metrics and logs. Table: guide 08 "Where each setting goes".
+**Check:** `check-rules.ps1` SC-01 rejects passwords and credential URLs in committed `appsettings*.json`.
 
 ---
 
@@ -1330,6 +1344,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.4 | 2026-11-25 | FE-18 one brand: mark + icons from `docs/design/brand/` (favicon, apple-touch-icon, `Wordmark` geometry); check-rules FE-18 (probe-tested) |
 | 1.5 | 2026-12-06 | Structure review before Phase 2.3: AR-07 placement map (where a new file goes; no catch-all extension classes, no `Infrastructure` folders); NM-06 rows for `{Concern}Extensions` and static feature helpers (`ProblemAccess`, `GradingJob`); AR-05 allows feature helpers as domain types; NM-10 mirrors the full source path and requires one integration class per slice — check tightened and probe-tested |
 | 1.6 | 2026-12-06 | Code-review fixes for 2.2 become rules: DM-09 (row-spanning limits under an advisory lock, deterministic race test), DM-10 (`Truncate`, surrogate-safe), QY-03 paging overflow, EP-02 rows for `Unauthorized` (401 + challenge), `Forbidden` (403), `Unavailable` (503) |
+| 1.7 | 2026-12-07 | SC-07 config placement (appsettings / Development / user-secrets / compose env); SC-01 check also scans committed `appsettings*.json` for passwords and credential URLs (probe-tested) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an
