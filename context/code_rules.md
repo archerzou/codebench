@@ -181,6 +181,7 @@ vocabulary).
 | Thing | Single source |
 |---|---|
 | NATS subjects | `CodeBench.Contracts.Subjects` |
+| Stream / durable consumer / bucket names, bundle keys | `CodeBench.Contracts.Streams`, `.Consumers`, `.Buckets` (`ProblemBundleKey`) |
 | Verdicts | `CodeBench.Contracts.Verdicts` |
 | OpenAPI tags | `Web.Api.Common.Endpoints.Tags` |
 | Permission names | `Web.Api.Authorization.Permissions` (one catalog, `"area:action"`); grants in `RolePermissionMatrix` |
@@ -562,7 +563,9 @@ record type and subject. Messages carry slug + version, **never** hidden tests (
 
 ### MQ-06 🟠 Problem bundles are immutable and versioned
 
-Object store `problem-bundles`, key `{slug}/v{version}`. Never overwrite a key; the worker caches by key.
+Object store `problem-bundles`, key `{slug}/v{version}` (`Buckets.ProblemBundleKey`), body `Contracts.ProblemBundle`.
+Never overwrite a key; the worker caches by key. Write only through `ProblemBundlePublisher` (checks the key, then
+puts); the bundle never contains the reference solution.
 
 ---
 

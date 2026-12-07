@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Testcontainers.Nats;
@@ -12,6 +13,7 @@ using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
 using Web.Api;
 using Web.Api.Database;
+using Web.Api.Messaging;
 
 namespace IntegrationTests;
 
@@ -65,6 +67,25 @@ public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program
         using IServiceScope scope = Services.CreateScope();
         ApplicationDbContext dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await dbContext.Database.MigrateAsync();
+
+        await WaitForStartupWorkAsync();
+    }
+
+    /// <summary>
+    /// The first <c>Services</c> access above started the host, so its NATS start-up work (<see cref="JetStreamSetup"/>,
+    /// <see cref="ProblemBundleBackfill"/>) raced the migration and is now retrying in the background. Wait until both
+    /// have finished: each returns once it succeeded, so the shared host never back-fills again — a problem a test
+    /// inserts can't get a bundle behind that test's back, and the streams + bucket exist before any test runs.
+    /// </summary>
+    private async Task WaitForStartupWorkAsync()
+    {
+        Task[] startupWork = [.. Services.GetServices<IHostedService>()
+            .OfType<BackgroundService>()
+            .Where(service => service is JetStreamSetup or ProblemBundleBackfill)
+            .Select(service => service.ExecuteTask ?? Task.CompletedTask)];
+
+        startupWork.Length.ShouldBe(2);
+        await Task.WhenAll(startupWork).WaitAsync(TimeSpan.FromSeconds(60));
     }
 
     public new async Task DisposeAsync()

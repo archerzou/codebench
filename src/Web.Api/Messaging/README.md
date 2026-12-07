@@ -7,7 +7,10 @@ See [docs/guide/02-backend-api.md](../../../docs/guide/02-backend-api.md) §6–
   configuration lives with all the others in `Database/Configurations/` (DM-03).
 - `OutboxPublisher` — `BackgroundService`, `FOR UPDATE SKIP LOCKED`, publishes with `MsgId` for dedupe.
 - `GradeResultConsumer` — durable `api-results` on stream `RESULTS`; idempotent (already Graded → ack).
-- `JetStreamSetup` — creates streams `JOBS` / `RESULTS` and the `problem-bundles` object store at startup.
-- `ProblemBundlePublisher` — writes `{slug}/v{version}` on publish.
+- `JetStreamSetup` ✅ (2.3) — creates streams `JOBS` / `RESULTS` and the `problem-bundles` object store in the
+  background at startup (idempotent, retries until NATS is reachable). `NatsExtensions` registers the one `NatsClient`.
+- `ProblemBundlePublisher` ✅ (2.4) — writes `{slug}/v{version}` (`Contracts.ProblemBundle`), never overwrites; called by
+  the seeder and (3A) `PublishProblem`. `ProblemBundleBackfill` writes missing bundles at start; `StartupRetry` is the
+  shared retry loop for NATS-dependent start-up work.
 
 Message records live in `src/Contracts` (`CodeBench.Contracts`), never here.
