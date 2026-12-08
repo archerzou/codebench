@@ -53,6 +53,8 @@ public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program
         // Tests drive OutboxPublisher.PublishBatchAsync themselves (deterministic claims); a test that needs the
         // background loop starts its own host with Outbox:Enabled=true.
         builder.UseSetting("Outbox:Enabled", "false");
+        // Same for the stale-submission sweep: some tests insert Pending submissions with fixed past dates.
+        builder.UseSetting("StaleSubmissions:Enabled", "false");
 
         builder.ConfigureTestServices(services =>
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

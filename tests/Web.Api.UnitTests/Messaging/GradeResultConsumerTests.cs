@@ -70,9 +70,20 @@ public sealed class GradeResultConsumerTests : BaseHandlerTest
         using GradeResultConsumer consumer = NewConsumer(services.GetRequiredService<IServiceScopeFactory>());
         Guid id = await PendingSubmissionAsync(services);
         INatsJSMsg<byte[]> message = Message(Json(new GradeCompleted(id, Verdicts.Accepted, null, [], DateTimeOffset.UnixEpoch)));
+        SubmissionStatus? statusWhenAcked = null;
+#pragma warning disable CA2012 // NSubstitute setup: the ValueTask is configured, not consumed
+        message.AckAsync(Arg.Any<AckOpts?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            // MQ-03 "ack last": look at the database at the moment of the ack, not afterwards.
+            using IServiceScope probe = services.CreateScope();
+            statusWhenAcked = probe.ServiceProvider.GetRequiredService<ApplicationDbContext>().Submissions.Single(s => s.Id == id).Status;
+            return ValueTask.CompletedTask;
+        });
+#pragma warning restore CA2012
 
         await consumer.HandleAsync(message, CancellationToken.None);
 
+        statusWhenAcked.ShouldBe(SubmissionStatus.Graded);
         await message.Received(1).AckAsync(Arg.Any<AckOpts?>(), Arg.Any<CancellationToken>());
         await message.DidNotReceiveWithAnyArgs().NakAsync();
         using IServiceScope scope = services.CreateScope();

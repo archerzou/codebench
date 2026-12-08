@@ -18,6 +18,10 @@ internal sealed class UserProblemProgressConfiguration : IEntityTypeConfiguratio
 
         builder.Property(p => p.BestVerdict).HasConversion<string>().HasMaxLength(32);
 
+        // Optimistic concurrency over xmin: two results for the same user + problem both read Attempts = n; without a
+        // token the second save would write n + 1 over the first and lose an attempt. Now it fails and is redelivered.
+        builder.Property<uint>(ProblemConfiguration.RowVersion).HasColumnName("xmin").HasColumnType("xid").IsRowVersion();
+
         builder.ToTable(t =>
         {
             t.HasCheckConstraint("ck_user_problem_progress_attempts_positive", "attempts >= 1");

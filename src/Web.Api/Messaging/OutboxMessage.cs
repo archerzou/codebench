@@ -36,6 +36,23 @@ public sealed class OutboxMessage : Entity
 
     public string? Error { get; private set; }
 
+    /// <summary>Publish attempts the broker rejected while connected (row-specific failures); drives the retry backoff.</summary>
+    public int Attempts { get; private set; }
+
+    /// <summary>
+    /// Not before this time: a rejected row backs off (<see cref="RetryDelay"/>), so a row that keeps failing can't
+    /// monopolise the oldest-first claim and starve the rows behind it (MQ-04). Null = due now.
+    /// </summary>
+    public DateTime? NextAttemptAt { get; private set; }
+
+    /// <summary>Backoff after the n-th rejection: 5 s, 10 s, 20 s, … capped at 5 min.</summary>
+    public static TimeSpan RetryDelay(int attempts)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(attempts, 1);
+        double seconds = 5 * Math.Pow(2, Math.Min(attempts - 1, 10));
+        return TimeSpan.FromSeconds(Math.Min(seconds, 300));
+    }
+
     public static OutboxMessage Create<TPayload>(string type, TPayload payload, DateTime occurredAt)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(type);
@@ -58,10 +75,25 @@ public sealed class OutboxMessage : Entity
         Error = null;
     }
 
-    /// <summary>A publish attempt failed; the row stays unprocessed so the next pass retries it.</summary>
+    /// <summary>
+    /// The broker was unreachable (an outage, not this row's fault): keep the error, retry with the next batch, and don't
+    /// count it as an attempt.
+    /// </summary>
     public void RecordFailure(string error)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(error);
         Error = error.Truncate(MaxErrorLength);
+    }
+
+    /// <summary>
+    /// The broker was reachable but refused this row (e.g. no stream for its subject, a publish timeout): count the attempt
+    /// and back off, so the rows behind it are claimed meanwhile. It stays unprocessed and retryable.
+    /// </summary>
+    public void RecordRejection(string error, DateTime failedAt)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(error);
+        Error = error.Truncate(MaxErrorLength);
+        Attempts++;
+        NextAttemptAt = failedAt + RetryDelay(Attempts);
     }
 }

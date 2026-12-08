@@ -217,6 +217,8 @@ public sealed class GradeResultRecorderTests : BaseHandlerTest
     [InlineData("Accepted", true)]
     [InlineData("BudgetExceeded", true)]
     [InlineData("accepted", false)]   // exact names only (Contracts.Verdicts)
+    [InlineData(" Accepted ", false)]  // Enum.TryParse would trim this; the contract doesn't
+    [InlineData("Accepted\n", false)]
     [InlineData("4", false)]
     [InlineData("", false)]
     [InlineData(null, false)]

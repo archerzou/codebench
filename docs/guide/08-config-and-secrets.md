@@ -231,8 +231,10 @@ PUBLIC_APP_URL=http://localhost:5173
 | compose environment (`deploy/.env`) | no (`.env.example` only) | everything for containers (`Section__Key`); containers run as Production, so `appsettings.Development.json` never applies there | `ConnectionStrings__Database`, `Clerk__Issuer` |
 
 A password or a credential-bearing URL in any committed `appsettings*.json` fails `check-rules.ps1` (SC-01).
-Telemetry has one switch: `OTEL_EXPORTER_OTLP_ENDPOINT` turns on traces, metrics **and** logs (the Serilog OTLP sink
-is wired in code), all named `OTEL_SERVICE_NAME` or `codebench-api`.
+**API** telemetry has one switch: `OTEL_EXPORTER_OTLP_ENDPOINT` turns on traces, metrics **and** logs (the Serilog OTLP
+sink is wired in code), all named `OTEL_SERVICE_NAME` or `codebench-api`; `OTEL_EXPORTER_OTLP_PROTOCOL` (`grpc`, the
+default, or `http/protobuf`) applies to all three. A blank endpoint means off. The **worker** has no telemetry export
+yet (plain console logging); it gets the same switch when its tracing lands (Phase 4, `MQ-07`).
 
 ## GitHub Actions secrets and variables
 

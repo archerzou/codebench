@@ -155,4 +155,54 @@ public sealed class OutboxPublisherTests(IntegrationTestWebAppFactory factory) :
         (await ReloadAsync(row.Id)).ProcessedAt.ShouldNotBeNull();
         await TakeAsync(subject);
     }
+
+    [Fact]
+    public async Task PublishBatchAsync_Should_DeferARejectedRow_When_TheBrokerIsReachable()
+    {
+        OutboxMessage unroutable = await InsertAsync($"unrouted.test.{Guid.NewGuid():N}", LongAgo);
+        try
+        {
+            await Publisher.PublishBatchAsync(CancellationToken.None);
+
+            OutboxMessage stored = await ReloadAsync(unroutable.Id);
+            stored.Attempts.ShouldBe(1);
+            stored.NextAttemptAt.ShouldNotBeNull();
+            stored.NextAttemptAt.Value.ShouldBeGreaterThan(DateTime.UtcNow);   // not claimable again yet
+            stored.ProcessedAt.ShouldBeNull();                                  // still retryable
+
+            await Publisher.PublishBatchAsync(CancellationToken.None);
+            (await ReloadAsync(unroutable.Id)).Attempts.ShouldBe(1);           // skipped while backing off
+        }
+        finally
+        {
+            await WithDbAsync(db => db.OutboxMessages.Where(m => m.Id == unroutable.Id).ExecuteDeleteAsync());
+        }
+    }
+
+    [Fact]
+    public async Task PublishBatchAsync_Should_ReachRowsBehindFailingOnes_When_TheHeadKeepsFailing()
+    {
+        // More failing rows at the head than the consecutive-failure cutoff (3): the first batch stops at them.
+        List<OutboxMessage> failing = [];
+        for (int i = 0; i < OutboxPublisher.MaxConsecutiveFailures + 1; i++)
+        {
+            failing.Add(await InsertAsync($"unrouted.test.{Guid.NewGuid():N}", LongAgo.AddSeconds(i)));
+        }
+
+        string subject = TestSubject();
+        OutboxMessage behind = await InsertAsync(subject, LongAgo.AddMinutes(1));
+        try
+        {
+            await Publisher.PublishBatchAsync(CancellationToken.None);   // 3 rejected → backed off, batch stopped
+            await Publisher.PublishBatchAsync(CancellationToken.None);   // the 3 are skipped: the 4th fails, the good row goes
+
+            (await ReloadAsync(behind.Id)).ProcessedAt.ShouldNotBeNull();   // MQ-04: a failing row never blocks the ones behind
+            await TakeAsync(subject);
+        }
+        finally
+        {
+            Guid[] ids = [.. failing.Select(m => m.Id)];
+            await WithDbAsync(db => db.OutboxMessages.Where(m => ids.Contains(m.Id)).ExecuteDeleteAsync());
+        }
+    }
 }

@@ -244,4 +244,74 @@ public sealed class SubmissionPersistenceTests(IntegrationTestWebAppFactory fact
             solvedWithoutAccept.ConstraintName.ShouldBe("ck_user_problem_progress_solved_means_accepted");
         }
     }
+
+    [Fact]
+    public async Task Submission_Should_LetOnlyOneWriterFinaliseIt_When_TwoSavesOverlap()
+    {
+        (Guid problemId, Guid userId) = await SeedAsync();
+        var submission = Submission.Create(userId, problemId, 1, SubmissionKind.Submit, "code", Now);
+        ApplicationDbContext seed = NewDbContext(out IServiceScope seedScope);
+        using (seedScope)
+        {
+            seed.Submissions.Add(submission);
+            await seed.SaveChangesAsync();
+        }
+
+        // Two deliveries (or a delivery and the stale sweep) both read it while Pending.
+        ApplicationDbContext first = NewDbContext(out IServiceScope firstScope);
+        ApplicationDbContext second = NewDbContext(out IServiceScope secondScope);
+        using (firstScope)
+        using (secondScope)
+        {
+            Submission a = await first.Submissions.SingleAsync(s => s.Id == submission.Id);
+            Submission b = await second.Submissions.SingleAsync(s => s.Id == submission.Id);
+
+            a.MarkGraded(Verdict.CompileError, "CS1002", Now.AddSeconds(1));   // no test rows: no key conflict to save us
+            await first.SaveChangesAsync();
+            b.MarkFailed(Now.AddSeconds(2));
+
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => second.SaveChangesAsync());   // xmin moved on
+        }
+
+        ApplicationDbContext read = NewDbContext(out IServiceScope readScope);
+        using (readScope)
+        {
+            (await read.Submissions.AsNoTracking().SingleAsync(s => s.Id == submission.Id)).Status.ShouldBe(SubmissionStatus.Graded);
+        }
+    }
+
+    [Fact]
+    public async Task UserProblemProgress_Should_NotLoseAnAttempt_When_TwoUpdatesOverlap()
+    {
+        (Guid problemId, Guid userId) = await SeedAsync();
+        ApplicationDbContext seed = NewDbContext(out IServiceScope seedScope);
+        using (seedScope)
+        {
+            seed.UserProblemProgress.Add(UserProblemProgress.Start(userId, problemId, Verdict.WrongAnswer, Now)!);
+            await seed.SaveChangesAsync();
+        }
+
+        ApplicationDbContext first = NewDbContext(out IServiceScope firstScope);
+        ApplicationDbContext second = NewDbContext(out IServiceScope secondScope);
+        using (firstScope)
+        using (secondScope)
+        {
+            UserProblemProgress a = await first.UserProblemProgress.SingleAsync(p => p.UserId == userId && p.ProblemId == problemId);
+            UserProblemProgress b = await second.UserProblemProgress.SingleAsync(p => p.UserId == userId && p.ProblemId == problemId);
+
+            a.RecordAttempt(Verdict.WrongAnswer, Now.AddMinutes(1));   // Attempts 1 → 2
+            await first.SaveChangesAsync();
+            b.RecordAttempt(Verdict.Timeout, Now.AddMinutes(2));       // also 1 → 2: would overwrite the first
+
+            // Rejected instead; the consumer naks, the redelivery reloads Attempts = 2 and records the 3rd.
+            await Should.ThrowAsync<DbUpdateConcurrencyException>(() => second.SaveChangesAsync());
+        }
+
+        ApplicationDbContext read = NewDbContext(out IServiceScope readScope);
+        using (readScope)
+        {
+            (await read.UserProblemProgress.AsNoTracking().SingleAsync(p => p.UserId == userId && p.ProblemId == problemId))
+                .Attempts.ShouldBe(2);
+        }
+    }
 }

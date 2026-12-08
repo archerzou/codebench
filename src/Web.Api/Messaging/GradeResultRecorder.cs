@@ -92,7 +92,8 @@ internal sealed class GradeResultRecorder(
         return !string.IsNullOrWhiteSpace(value)
                && !value.Any(char.IsAsciiDigit)
                && Enum.TryParse(value, ignoreCase: false, out verdict)
-               && Enum.IsDefined(verdict);
+               && Enum.IsDefined(verdict)
+               && string.Equals(verdict.ToString(), value, StringComparison.Ordinal);   // Enum.TryParse trims; the wire must not
     }
 
     private async Task<List<SubmissionTestResult>> TestResultsAsync(
