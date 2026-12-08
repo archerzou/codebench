@@ -5,8 +5,10 @@ See [docs/guide/02-backend-api.md](../../../docs/guide/02-backend-api.md) §6–
 
 - `OutboxMessage` entity ✅ (2.1) — written in the same `SaveChangesAsync` as the `Submission` (MQ-01); its EF
   configuration lives with all the others in `Database/Configurations/` (DM-03).
-- `OutboxPublisher` — `BackgroundService`, `FOR UPDATE SKIP LOCKED`, publishes with `MsgId` for dedupe.
-- `GradeResultConsumer` — durable `api-results` on stream `RESULTS`; idempotent (already Graded → ack).
+- `OutboxPublisher` ✅ (2.5) — `BackgroundService`, one transaction per batch with `FOR UPDATE SKIP LOCKED`, publishes
+  with `MsgId` = outbox id, stores errors on the row; `Outbox:Enabled` (`OutboxOptions`) turns the loop off.
+- `GradeResultConsumer` ✅ (2.6) — durable `api-results` on stream `RESULTS`; acks after `GradeResultRecorder` saved
+  verdict + test results + progress in one transaction; idempotent (already final → ack); malformed → terminated.
 - `JetStreamSetup` ✅ (2.3) — creates streams `JOBS` / `RESULTS` and the `problem-bundles` object store in the
   background at startup (idempotent, retries until NATS is reachable). `NatsExtensions` registers the one `NatsClient`.
 - `ProblemBundlePublisher` ✅ (2.4) — writes `{slug}/v{version}` (`Contracts.ProblemBundle`), never overwrites; called by

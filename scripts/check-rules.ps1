@@ -211,7 +211,11 @@ $webSrc = Join-Path $root 'apps\web\src'
 $marketingDir = Join-Path $root 'apps\marketing'
 $rawPalette = '\b(bg|text|border|ring|fill|stroke|from|to|via)-(white|black|(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b'
 $secretPattern = 'sk_(test|live)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|pdl_ntfset_|ghp_[A-Za-z0-9]{20,}|github_pat_'
-Report 'SC-01' 'No secret values in source' (Find (@($srcFiles) + @(Get-SourceFiles $webSrc '*.ts*') + @(Get-SourceFiles (Join-Path $root 'deploy') '*.yml')) $secretPattern)
+$appsettings = @(Get-SourceFiles (Join-Path $root 'src') 'appsettings*.json')
+$sc01 = @(Find (@($srcFiles) + @(Get-SourceFiles $webSrc '*.ts*') + @(Get-SourceFiles (Join-Path $root 'deploy') '*.yml') + $appsettings) $secretPattern)
+# Committed appsettings never carry a password or connection-string credential (SC-07: user-secrets / compose env instead).
+$sc01 += @(Find $appsettings '(?i)(password|pwd)\s*=\s*[^;"\s<$]|://[^/:"\s]+:[^@"\s<$]+@')
+Report 'SC-01' 'No secret values in source (incl. committed appsettings)' $sc01
 
 Write-Host "`n== Frontend" -ForegroundColor White
 if (Test-Path $webSrc) {

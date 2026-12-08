@@ -221,7 +221,18 @@ SITE_URL=http://localhost:4321
 PUBLIC_APP_URL=http://localhost:5173
 ```
 
-Non-secret defaults (rate limits, sandbox limits, CORS for localhost) belong in `appsettings.json` / `appsettings.Development.json`, which are committed.
+### Where each setting goes (API and worker)
+
+| Source | Committed? | Holds | Examples |
+| --- | --- | --- | --- |
+| `appsettings.json` | yes | **every key the app reads**, with a safe production default or an empty placeholder — the file documents the configuration surface | `RateLimiting:*`, `Outbox:Enabled`, `ConnectionStrings:Database` = `""` |
+| `appsettings.Development.json` | yes | only **shared, non-secret localhost defaults** that differ from production | localhost CORS origins, `Clerk:AuthorizedParties`, `OTEL_EXPORTER_OTLP_ENDPOINT` = `http://localhost:4317`, chattier log levels |
+| user-secrets (dev) | no | **secrets and per-developer values**: every connection string, your Clerk instance's issuer, the webhook secret | the `dotnet user-secrets set` lines above |
+| compose environment (`deploy/.env`) | no (`.env.example` only) | everything for containers (`Section__Key`); containers run as Production, so `appsettings.Development.json` never applies there | `ConnectionStrings__Database`, `Clerk__Issuer` |
+
+A password or a credential-bearing URL in any committed `appsettings*.json` fails `check-rules.ps1` (SC-01).
+Telemetry has one switch: `OTEL_EXPORTER_OTLP_ENDPOINT` turns on traces, metrics **and** logs (the Serilog OTLP sink
+is wired in code), all named `OTEL_SERVICE_NAME` or `codebench-api`.
 
 ## GitHub Actions secrets and variables
 

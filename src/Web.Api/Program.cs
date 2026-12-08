@@ -12,7 +12,8 @@ using Web.Api.Database.Seeding;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
-builder.Host.UseSerilog((context, loggerConfig) => loggerConfig.ReadFrom.Configuration(context.Configuration));
+builder.Host.UseSerilog((context, loggerConfig) =>
+    loggerConfig.ReadFrom.Configuration(context.Configuration).WithOtlpLogs(context.Configuration));
 
 builder.Services.AddOpenApiWithAuth();
 
@@ -21,7 +22,7 @@ builder.Services
     .AddPresentation()
     .AddInfrastructure(builder.Configuration);
 
-builder.Services.AddObservability(builder.Configuration, builder.Environment.ApplicationName);
+builder.Services.AddObservability(builder.Configuration);
 
 builder.Services.AddRateLimitingInternal(builder.Configuration);
 

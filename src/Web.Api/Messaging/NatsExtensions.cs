@@ -44,6 +44,15 @@ internal static class NatsExtensions
         services.AddScoped<ProblemBundlePublisher>();
         services.AddHostedService<ProblemBundleBackfill>();
 
+        // 2.5: outbox → JetStream (MQ-01/02/04).
+        services.Configure<OutboxOptions>(configuration.GetSection(OutboxOptions.SectionName));
+        services.AddSingleton<OutboxPublisher>();
+        services.AddHostedService(sp => sp.GetRequiredService<OutboxPublisher>());
+
+        // 2.6: results.graded → submission verdict, test results, progress (MQ-03).
+        services.AddScoped<GradeResultRecorder>();
+        services.AddHostedService<GradeResultConsumer>();
+
         return services;
     }
 }

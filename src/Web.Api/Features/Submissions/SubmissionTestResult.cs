@@ -11,6 +11,9 @@ public sealed class SubmissionTestResult : Entity
     /// <summary>Grader messages beyond this are cut; the column has the same limit.</summary>
     public const int MaxMessageLength = 2_000;
 
+    /// <summary>Same limit as <c>test_cases.name</c>.</summary>
+    public const int MaxTestNameLength = 200;
+
     private SubmissionTestResult()
     {
     }
@@ -34,6 +37,7 @@ public sealed class SubmissionTestResult : Entity
     public static SubmissionTestResult Create(Guid submissionId, SubmissionTestResultContent content)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(content.TestName);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(content.TestName.Length, MaxTestNameLength);
         ArgumentOutOfRangeException.ThrowIfNegative(content.ElapsedMicros);
         ArgumentOutOfRangeException.ThrowIfNegative(content.AllocatedBytes);
 

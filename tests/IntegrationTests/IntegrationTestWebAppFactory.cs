@@ -50,6 +50,10 @@ public sealed class IntegrationTestWebAppFactory : WebApplicationFactory<Program
         builder.UseSetting("RateLimiting:AnonymousRuns:PermitLimit", "100000");
         builder.UseSetting("RateLimiting:Runs:PermitLimit", "100000");
 
+        // Tests drive OutboxPublisher.PublishBatchAsync themselves (deterministic claims); a test that needs the
+        // background loop starts its own host with Outbox:Enabled=true.
+        builder.UseSetting("Outbox:Enabled", "false");
+
         builder.ConfigureTestServices(services =>
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
             {

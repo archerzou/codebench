@@ -12,7 +12,7 @@ internal sealed class SubmissionTestResultConfiguration : IEntityTypeConfigurati
 
         builder.HasOne<Submission>().WithMany().HasForeignKey(r => r.SubmissionId).OnDelete(DeleteBehavior.Cascade);
 
-        builder.Property(r => r.TestName).HasMaxLength(200);   // = test_cases.name
+        builder.Property(r => r.TestName).HasMaxLength(SubmissionTestResult.MaxTestNameLength);   // = test_cases.name
         builder.Property(r => r.Message).HasMaxLength(SubmissionTestResult.MaxMessageLength);
         builder.Property(r => r.DetailsJson).HasColumnType("jsonb");
 
