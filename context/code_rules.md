@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.7 · **Last updated:** 2026-12-07 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.8 · **Last updated:** 2026-12-08 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -351,7 +351,11 @@ restyle them. Production applies migrations with the explicit `--migrate` run, n
 ### DM-07 🟠 Optimistic concurrency where humans edit
 
 `Problem` uses Postgres `xmin` as a concurrency token; `UpdateProblem` takes `If-Match` and returns 409
-(`ErrorType.Conflict`) on mismatch (guide 09).
+(`ErrorType.Conflict`) on mismatch (guide 09). Rows that **concurrent machines** read-modify-write carry the same
+token: `Submission` (two result deliveries, or a result and the stale sweep) and `UserProblemProgress` (two results for
+one user + problem). The losing save throws `DbUpdateConcurrencyException`; consumers nak and the redelivery re-reads.
+Test it with two contexts that both load the row before either saves (probe: without the token the second save
+succeeds and an attempt is lost).
 
 ---
 
@@ -554,7 +558,8 @@ terminated, not retried. Treat the worker's output as untrusted: `IsHidden` alwa
 
 So two API instances never publish the same row; the publish error is stored on the row, not swallowed.
 Publishes are time-boxed (locks are held across them) and a failing row never blocks the rows behind it
-(`Messaging/OutboxPublisher`). Payloads are jsonb's canonical text: consumers parse, never compare bytes.
+(`Messaging/OutboxPublisher`): a row the broker rejects while connected is deferred (`attempts`, `next_attempt_at`,
+5 s → 5 min) and skipped by the claim until due; a failure while disconnected is an outage — no penalty, batch stops. Payloads are jsonb's canonical text: consumers parse, never compare bytes.
 
 ---
 
@@ -1345,6 +1350,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.5 | 2026-12-06 | Structure review before Phase 2.3: AR-07 placement map (where a new file goes; no catch-all extension classes, no `Infrastructure` folders); NM-06 rows for `{Concern}Extensions` and static feature helpers (`ProblemAccess`, `GradingJob`); AR-05 allows feature helpers as domain types; NM-10 mirrors the full source path and requires one integration class per slice — check tightened and probe-tested |
 | 1.6 | 2026-12-06 | Code-review fixes for 2.2 become rules: DM-09 (row-spanning limits under an advisory lock, deterministic race test), DM-10 (`Truncate`, surrogate-safe), QY-03 paging overflow, EP-02 rows for `Unauthorized` (401 + challenge), `Forbidden` (403), `Unavailable` (503) |
 | 1.7 | 2026-12-07 | SC-07 config placement (appsettings / Development / user-secrets / compose env); SC-01 check also scans committed `appsettings*.json` for passwords and credential URLs (probe-tested) |
+| 1.8 | 2026-12-08 | PR #38 review: DM-07 extends `xmin` tokens to rows concurrent consumers write (`Submission`, `UserProblemProgress`); MQ-04 per-row backoff so failing rows can't starve the claim; SC-01 also catches JSON `"Password"` properties and `$`-prefixed literals (only whole `${VAR}`/`<…>` placeholders exempt) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

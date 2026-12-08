@@ -23,6 +23,10 @@ internal sealed class SubmissionConfiguration : IEntityTypeConfiguration<Submiss
         builder.Property(s => s.Code).HasMaxLength(Submission.MaxCodeLength).IsRequired();
         builder.Property(s => s.CompilerOutput).HasMaxLength(Submission.MaxCompilerOutputLength);
 
+        // Optimistic concurrency over Postgres xmin (as for Problem): two writers finalising the same Pending submission
+        // (overlapping result deliveries, or a result racing the stale-submission sweep) — only one save can commit.
+        builder.Property<uint>(ProblemConfiguration.RowVersion).HasColumnName("xmin").HasColumnType("xid").IsRowVersion();
+
         // "My submissions" (GET /me/submissions) and the in-flight cap read a user's newest rows first (DM-03).
         builder.HasIndex(s => new { s.UserId, s.CreatedAt }).IsDescending(false, true);
 

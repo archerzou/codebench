@@ -8,7 +8,7 @@ namespace Web.Api.Messaging;
 /// <summary>
 /// Creates the JetStream topology the grading pipeline needs (2.3, guide 02 §6, guide 09 "Problem bundles"):
 /// <list type="bullet">
-/// <item><c>JOBS</c> — <c>jobs.&gt;</c>, work-queue, messages expire after 1 h (an unpicked job is stale; the janitor fails it).</item>
+/// <item><c>JOBS</c> — <c>jobs.&gt;</c>, work-queue, messages expire after 1 h (an unpicked job is stale; the stale-submission sweep fails it).</item>
 /// <item><c>RESULTS</c> — <c>results.&gt;</c>, work-queue.</item>
 /// <item>object store <c>problem-bundles</c> — versioned bundles <c>{slug}/v{version}</c>.</item>
 /// </list>
@@ -19,7 +19,7 @@ namespace Web.Api.Messaging;
 internal sealed class JetStreamSetup(INatsJSContext jetStream, INatsObjContext objectStore, ILogger<JetStreamSetup> logger)
     : BackgroundService
 {
-    /// <summary>Jobs older than this are dropped by the server; the submission is then failed by the janitor (2.8).</summary>
+    /// <summary>Jobs older than this are dropped by the server; <c>StaleSubmissionsBackgroundService</c> has failed the submission by then (15 min).</summary>
     internal static readonly TimeSpan JobsMaxAge = TimeSpan.FromHours(1);
 
     /// <summary>

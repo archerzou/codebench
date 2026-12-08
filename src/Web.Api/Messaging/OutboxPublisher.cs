@@ -2,6 +2,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
+using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
 using Web.Api.Common;
@@ -16,7 +17,9 @@ namespace Web.Api.Messaging;
 /// duplicate window — MQ-02), then stamp <c>ProcessedAt</c> from <see cref="IDateTimeProvider"/> or store the error on
 /// the row, and commit.
 /// <list type="bullet">
-/// <item>A failing row doesn't block the others: its error is recorded and the batch moves on. After
+/// <item>A failing row doesn't block the others: its error is recorded and the batch moves on. A row the broker rejects
+/// while connected backs off (<see cref="OutboxMessage.RetryDelay"/>, up to 5 min) and later rows are claimed meanwhile;
+/// a failure while disconnected is an outage — no penalty, the batch stops. After
 /// <see cref="MaxConsecutiveFailures"/> failures in a row NATS itself is down, so the batch stops early and the loop
 /// backs off (up to 30 s) instead of hammering it — every publish is time-boxed, so row locks are held briefly.</item>
 /// <item>A full batch is followed by the next one immediately, so a burst drains without waiting for ticks.</item>
@@ -48,11 +51,14 @@ internal sealed class OutboxPublisher(
 
         await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        // Served by the partial index ix_outbox_messages_unprocessed (occurred_at) WHERE processed_at IS NULL.
+        // Served by the partial index ix_outbox_messages_unprocessed (occurred_at) WHERE processed_at IS NULL. Rows the
+        // broker rejected wait for their next_attempt_at, so they can't keep the oldest-first claim to themselves.
+        DateTime now = clock.UtcNow;
         List<OutboxMessage> batch = await db.OutboxMessages
             .FromSql($"""
                 SELECT * FROM outbox_messages
                 WHERE processed_at IS NULL
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= {now})
                 ORDER BY occurred_at
                 LIMIT {BatchSize}
                 FOR UPDATE SKIP LOCKED
@@ -74,11 +80,17 @@ internal sealed class OutboxPublisher(
                 published++;
                 consecutiveFailures = 0;
             }
-            else
+            else if (IsBrokerReachable())
             {
-                message.RecordFailure(error);
+                message.RecordRejection(error, clock.UtcNow);   // this row's problem: back off, let the rows behind it go
                 failed++;
                 consecutiveFailures++;
+            }
+            else
+            {
+                message.RecordFailure(error);                   // outage: retry next batch, no penalty
+                failed++;
+                consecutiveFailures = MaxConsecutiveFailures;   // and stop this batch now
             }
         }
 
@@ -147,6 +159,9 @@ internal sealed class OutboxPublisher(
 
         return result.Published + result.Failed >= BatchSize ? TimeSpan.Zero : PollInterval;
     }
+
+    /// <summary>Connected right now? A failure while connected is the row's (or the server's); otherwise it's an outage.</summary>
+    private bool IsBrokerReachable() => jetStream.Connection.ConnectionState == NatsConnectionState.Open;
 
     /// <summary>Publishes one row; returns null on success (a duplicate ack counts: it's already in the stream), else the error.</summary>
     private async Task<string?> TryPublishAsync(OutboxMessage message, CancellationToken cancellationToken)

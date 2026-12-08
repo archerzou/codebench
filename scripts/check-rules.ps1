@@ -214,7 +214,11 @@ $secretPattern = 'sk_(test|live)_[A-Za-z0-9]{8,}|whsec_[A-Za-z0-9]{8,}|pdl_ntfse
 $appsettings = @(Get-SourceFiles (Join-Path $root 'src') 'appsettings*.json')
 $sc01 = @(Find (@($srcFiles) + @(Get-SourceFiles $webSrc '*.ts*') + @(Get-SourceFiles (Join-Path $root 'deploy') '*.yml') + $appsettings) $secretPattern)
 # Committed appsettings never carry a password or connection-string credential (SC-07: user-secrets / compose env instead).
-$sc01 += @(Find $appsettings '(?i)(password|pwd)\s*=\s*[^;"\s<$]|://[^/:"\s]+:[^@"\s<$]+@')
+# Only an empty value or a whole placeholder (${VAR} or <placeholder>) is allowed; "$Alpha42" is a password, not a placeholder.
+$placeholder = '(\$\{[A-Za-z0-9_]+\}|<[^<>]+>)'
+$sc01 += @(Find $appsettings "(?i)\b(password|pwd)\s*=\s*(?!$placeholder(;|`"|\s|$))[^;`"\s]")      # connection string: Password=...
+$sc01 += @(Find $appsettings "(?i)`"(password|pwd)`"\s*:\s*`"(?!$placeholder`")[^`"]+`"")          # JSON property: "Password": "..."
+$sc01 += @(Find $appsettings "://[^/:`"\s]+:(?!$placeholder@)[^@`"\s]+@")                          # URL credentials: nats://user:pass@host
 Report 'SC-01' 'No secret values in source (incl. committed appsettings)' $sc01
 
 Write-Host "`n== Frontend" -ForegroundColor White

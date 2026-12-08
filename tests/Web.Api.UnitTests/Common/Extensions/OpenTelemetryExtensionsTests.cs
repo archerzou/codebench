@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Serilog.Sinks.OpenTelemetry;
 using Web.Api.Common.Extensions;
 
 namespace Web.Api.UnitTests.Common.Extensions;
@@ -29,5 +30,34 @@ public sealed class OpenTelemetryExtensionsTests
     public void OtlpEndpoint_Should_BeNullUnlessConfigured_When_Read(string? configured, string? expected)
     {
         OpenTelemetryExtensions.OtlpEndpoint(Config(("OTEL_EXPORTER_OTLP_ENDPOINT", configured))).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("\t")]
+    public void OtlpEndpoint_Should_StayOff_When_OnlyWhitespace(string configured)
+    {
+        OpenTelemetryExtensions.OtlpEndpoint(Config(("OTEL_EXPORTER_OTLP_ENDPOINT", configured))).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData(null, OtlpProtocol.Grpc)]
+    [InlineData("grpc", OtlpProtocol.Grpc)]
+    [InlineData("http/protobuf", OtlpProtocol.HttpProtobuf)]
+    [InlineData(" HTTP/Protobuf ", OtlpProtocol.HttpProtobuf)]
+    [InlineData("carrier-pigeon", OtlpProtocol.Grpc)]
+    public void Protocol_Should_FollowOtelExporterOtlpProtocol_When_Configured(string? configured, OtlpProtocol expected)
+    {
+        OpenTelemetryExtensions.Protocol(Config(("OTEL_EXPORTER_OTLP_PROTOCOL", configured))).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("http://observability:4317", OtlpProtocol.Grpc, "http://observability:4317")]
+    [InlineData("http://observability:4318", OtlpProtocol.HttpProtobuf, "http://observability:4318/v1/logs")]
+    [InlineData("http://observability:4318/", OtlpProtocol.HttpProtobuf, "http://observability:4318/v1/logs")]
+    [InlineData("http://observability:4318/v1/logs", OtlpProtocol.HttpProtobuf, "http://observability:4318/v1/logs")]
+    public void LogsEndpoint_Should_AddTheLogsPathOnlyForHttp_When_Built(string endpoint, OtlpProtocol protocol, string expected)
+    {
+        OpenTelemetryExtensions.LogsEndpoint(endpoint, protocol).ShouldBe(expected);
     }
 }

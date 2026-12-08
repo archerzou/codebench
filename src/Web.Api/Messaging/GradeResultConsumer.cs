@@ -109,7 +109,7 @@ internal sealed class GradeResultConsumer(
             ulong delivered = message.Metadata?.NumDelivered ?? 1;
             if (delivered >= MaxDeliver)
             {
-                // MQ-03: poison — the server stops here; the submission stays Pending until the janitor (2.8) fails it.
+                // MQ-03: poison — the server stops here; StaleSubmissionsBackgroundService fails the submission after 15 min.
                 logger.LogError(exception, "Grade result for {SubmissionId} failed {Attempts} times; giving up", result.SubmissionId, delivered);
             }
             else

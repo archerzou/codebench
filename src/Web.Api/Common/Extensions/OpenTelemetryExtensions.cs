@@ -17,11 +17,24 @@ internal static class OpenTelemetryExtensions
 
     /// <summary><c>OTEL_SERVICE_NAME</c> if set, else <c>codebench-api</c> (NM-09) — the same name on traces, metrics and logs.</summary>
     internal static string ServiceName(IConfiguration configuration) =>
-        configuration["OTEL_SERVICE_NAME"] is { Length: > 0 } name ? name : DefaultServiceName;
+        configuration["OTEL_SERVICE_NAME"] is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : DefaultServiceName;
 
-    /// <summary>The OTLP endpoint (gRPC), or null when telemetry export is off (e.g. tests).</summary>
+    /// <summary>The OTLP endpoint, or null when telemetry export is off (unset, empty or whitespace — e.g. tests).</summary>
     internal static string? OtlpEndpoint(IConfiguration configuration) =>
-        configuration[OtlpEndpointKey] is { Length: > 0 } endpoint ? endpoint : null;
+        configuration[OtlpEndpointKey] is { } endpoint && !string.IsNullOrWhiteSpace(endpoint) ? endpoint.Trim() : null;
+
+    internal const string OtlpProtocolKey = "OTEL_EXPORTER_OTLP_PROTOCOL";
+
+    /// <summary>
+    /// <c>OTEL_EXPORTER_OTLP_PROTOCOL</c> as the Serilog sink's enum — the same setting the OpenTelemetry SDK applies to
+    /// traces and metrics, so logs never use a different protocol. gRPC when unset or unrecognised (the SDK default).
+    /// </summary>
+    internal static OtlpProtocol Protocol(IConfiguration configuration) =>
+        configuration[OtlpProtocolKey]?.Trim().ToUpperInvariant() switch
+        {
+            "HTTP/PROTOBUF" => OtlpProtocol.HttpProtobuf,
+            _ => OtlpProtocol.Grpc
+        };
 
     /// <summary>
     /// Serilog → console always, plus OTLP (Loki in the <c>observability</c> container) when
@@ -38,12 +51,30 @@ internal static class OpenTelemetryExtensions
         }
 
         string serviceName = ServiceName(configuration);
+        OtlpProtocol protocol = Protocol(configuration);
+        string logsEndpoint = LogsEndpoint(endpoint, protocol);
         return logger.WriteTo.OpenTelemetry(options =>
         {
-            options.Endpoint = endpoint;
-            options.Protocol = OtlpProtocol.Grpc;
+            options.Endpoint = logsEndpoint;
+            options.Protocol = protocol;
             options.ResourceAttributes = new Dictionary<string, object> { ["service.name"] = serviceName };
         });
+    }
+
+    /// <summary>
+    /// The URL the log sink posts to. gRPC takes the base endpoint; over HTTP the SDK appends <c>/v1/traces</c> and
+    /// <c>/v1/metrics</c> to the base itself, but the Serilog sink needs the full logs path, so it's appended here.
+    /// </summary>
+    internal static string LogsEndpoint(string endpoint, OtlpProtocol protocol)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+
+        if (protocol != OtlpProtocol.HttpProtobuf || endpoint.EndsWith("/v1/logs", StringComparison.OrdinalIgnoreCase))
+        {
+            return endpoint;
+        }
+
+        return endpoint.TrimEnd('/') + "/v1/logs";
     }
 
     internal static IServiceCollection AddObservability(this IServiceCollection services, IConfiguration configuration)

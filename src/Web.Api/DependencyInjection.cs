@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Web.Api.Authentication;
+using Web.Api.BackgroundJobs;
 using Web.Api.Authorization;
 using Web.Api.Common;
 using Web.Api.Common.Behaviors;
@@ -73,6 +74,7 @@ public static class DependencyInjection
             .AddServices(configuration)
             .AddDatabase(configuration)
             .AddNats(configuration)
+            .AddBackgroundJobs(configuration)
             .AddHealthChecks(configuration)
             .AddAuthenticationInternal(configuration)
             .AddAuthorizationInternal();
