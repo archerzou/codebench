@@ -10,7 +10,7 @@ internal static class NatsExtensions
     /// <summary>
     /// One <see cref="NatsClient"/> for the worker process (2.3.1), from <c>ConnectionStrings:Nats</c> — the worker's only
     /// backend connection (AR-02: no database). JetStream (jobs in, results out) and the object store (problem bundles)
-    /// share it. The API owns the topology (<c>JetStreamSetup</c>); the worker only binds its durable consumer (2.6).
+    /// share it. The API owns the topology (<c>JetStreamSetup</c>); the worker only binds its durable consumer (<see cref="SubmissionConsumer"/>).
     /// </summary>
     internal static IServiceCollection AddNats(this IServiceCollection services, IConfiguration configuration)
     {

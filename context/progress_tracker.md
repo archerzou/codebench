@@ -8,7 +8,7 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 **Legend:** `[ ]` todo · `[x]` done · `[~]` in progress · `[!]` blocked (add a note in the Blockers Log)
 **Tracks:** 🔍 = REA self-audit (build plan Appendix D) · 🎨 = original design (`docs/design/`)
 
-**Status:** **Phase 1 complete — 60/60 (2026-12-04).** Gate re-verified 2026-12-04: compose `--profile app` up + migrate + seed, `/health` healthy, all tests green, check-rules (no KD-01 baseline), rea-audit RA-01..07 + RA-09 ok, signed in via Clerk through Traefik (webhook 204, `/me` 200). One manual look left: open `sum-of-evens` **signed in** in light + dark (signed-out renders are in RA-09 / docs/images). Phase 2: 2.1 ✅, 2.2 ✅ (2026-12-06; structure review + code-review fixes, code_rules 1.6), 2.3 ✅, 2.4 ✅, 2.5 ✅, 2.6 ✅ (2026-12-07), PR #38 review fixes (2026-12-08), 2.7 ✅, 2.8 ✅ (2026-12-10). Next: 2.9 Worker
+**Status:** **Phase 1 complete — 60/60 (2026-12-04).** Gate re-verified 2026-12-04: compose `--profile app` up + migrate + seed, `/health` healthy, all tests green, check-rules (no KD-01 baseline), rea-audit RA-01..07 + RA-09 ok, signed in via Clerk through Traefik (webhook 204, `/me` 200). One manual look left: open `sum-of-evens` **signed in** in light + dark (signed-out renders are in RA-09 / docs/images). Phase 2: 2.1 ✅, 2.2 ✅ (2026-12-06; structure review + code-review fixes, code_rules 1.6), 2.3 ✅, 2.4 ✅, 2.5 ✅, 2.6 ✅ (2026-12-07), PR #38 review fixes (2026-12-08), 2.7 ✅, 2.8 ✅, 2.9 ✅ (2026-12-10). Next: 2.10 Hostile-submission suite
 **Started:** 2026-11-17 **Last updated:** 2026-11-23
 
 ---
@@ -19,14 +19,14 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 |---|---|---|---|---|
 | 0 | Setup & self-audit baseline | 23 | 23 | Release build clean, tests green, infra `up`, RA-01..03 ok |
 | 1 | Walking Skeleton | 60 | 60 | Signed in via Traefik, problem visible in own design; RA-04..07, 09 ok |
-| 2 | Algorithms Grading | 57 | 30 | Algorithms graded with time + allocations; hostile suite; RA-01/03 on publish output |
+| 2 | Algorithms Grading | 57 | 40 | Algorithms graded with time + allocations; hostile suite; RA-01/03 on publish output |
 | 3 | CI/CD | 20 | 1 | Merge → GHCR images; `update.sh` deploys + rolls back; `rea-audit` CI job |
 | 3A | Admin Console | 28 | 0 | Create → validate → publish → learner solves; admin code lazy-only |
 | 4 | Observability & Hardening | 17 | 0 | One trace API → NATS → worker; backup restored; release audit gate |
 | 5 | Database Grader | 13 | 0 | EF Core problem graded on plan rules, SQL shown |
 | 6 | More Graders | 11 | 0 | One problem per grader live |
 | 7 | Product Polish | 10 | 0 | Progress, paths, plans, sandbox payment |
-| | **Total** | **239** | **114** | |
+| | **Total** | **239** | **124** | |
 
 ---
 
@@ -242,16 +242,16 @@ Every phase ends with a **Gate** — commands that must pass before you move on.
 - [x] **2.8.2** Image loaded into `sandbox-daemon` (`docker save | … docker load`) — compose: daemon also listens on its in-container Unix socket (the plan's `exec sandbox-daemon docker load` needed it); `scripts/load-sandbox-image.ps1`; verified **inside the daemon** with the SB-01 flags (`--network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --cpus 1 --user 10001`): reference → Accepted, copying → BudgetExceeded, reflected `TcpClient` → "Network is unreachable"; ~1.1–1.4 s per submission
 
 ### 2.9 Worker
-- [ ] **2.9.1** `Docker.DotNet`; `DockerClient` on `DOCKER_HOST` (never the host socket)
-- [ ] **2.9.2** `SandboxOptions` (Images, Runtime, MaxParallel, Registry) bound from config
-- [ ] **2.9.3** `BundleCache` reads object store, caches by key
-- [ ] **2.9.4** `SandboxRunner` — `NetworkMode none`, `ReadonlyRootfs`, `/tmp` tmpfs `noexec,nosuid`, `CapDrop ALL`, `no-new-privileges`, user 10001, `PidsLimit`, `Memory == MemorySwap`, `NanoCPUs`, `Runtime`
-- [ ] **2.9.5** Stdin write → start → wait with `CancelAfter` → kill → Timeout verdict
-- [ ] **2.9.6** Stdout capped at 1 MB, nonce block parsed + schema-validated, else `InternalError`
-- [ ] **2.9.7** Container force-removed in `finally`
-- [ ] **2.9.8** `SubmissionConsumer` — durable `graders`, `MaxAckPending = MaxParallel`, `MaxDeliver = 3`, publish `GradeCompleted` (`MsgId graded-{id}`) then ack
-- [ ] **2.9.9** `SandboxJanitor` — removes labelled containers older than 5 min
-- [ ] **2.9.10** Images pulled at start-up (GHCR credentials for private images)
+- [x] **2.9.1** `Docker.DotNet`; `DockerClient` on `DOCKER_HOST` (never the host socket) — `Docker.DotNet.Enhanced` 4.2.0 (maintained fork, same API; = Testcontainers' version); `DockerClientBuilder().WithEndpoint(DOCKER_HOST)`; missing `DOCKER_HOST` fails start-up (verified with the built worker image)
+- [x] **2.9.2** `SandboxOptions` (Images, Runtime, MaxParallel, Registry) bound from config — + PidsLimit 64, Cpus 1, TmpfsMb 64; validated on start (SC-06); `appsettings.Development.json` (DOCKER_HOST 127.0.0.1:2375, `:dev` image) + launch profile; dev compose override points the worker at the local image
+- [x] **2.9.3** `BundleCache` reads object store, caches by key — `Messaging/BundleCache`: no expiry (keys immutable, MQ-06), shared load per key, failures not cached (retry next job), bounded 256
+- [x] **2.9.4** `SandboxRunner` — every SB-01 flag in static `CreateParameters` (unit-tested flag by flag): `NetworkMode none` + `NetworkDisabled`, `ReadonlyRootfs`, `/tmp` tmpfs `rw,noexec,nosuid,nodev,size=64m`, `CapDrop ALL`, `no-new-privileges`, user `10001:10001`, `PidsLimit`, `Memory == MemorySwap`, `NanoCPUs`, `Runtime`, label `codebench.submission`
+- [x] **2.9.5** Stdin write → start → wait with `CancelAfter` → kill → Timeout verdict — attach before start, write `SandboxRunRequest`, `CloseWrite`; real container: `while(true)` with a 4 s clock → Timeout and removed; OOM kill → BudgetExceeded (128 MB hog)
+- [x] **2.9.6** Stdout capped at 1 MB, nonce block parsed + schema-validated, else `InternalError` — `Sandbox/RunnerOutput` (nonce from line 1, exactly one block, verdict/tests validated; keeps draining past the cap so a flood can't block the container); 9 parser unit tests incl. forged block
+- [x] **2.9.7** Container force-removed in `finally` — `RemoveContainerAsync(Force)` with no cancellation token; probe-tested (no removal → test fails)
+- [x] **2.9.8** `SubmissionConsumer` — durable `graders` (`FilterSubjects` runs + submissions, explicit ack, AckWait 2 min), `MaxAckPending = MaxParallel` parallel jobs, `MaxDeliver = 3`; publish `GradeCompleted` (`MsgId graded-{id}`) then ack; infra failure → nak 5 s/10 s, last delivery → InternalError; malformed → terminate; end-to-end test on Testcontainers NATS + real sandbox
+- [x] **2.9.9** `SandboxJanitor` — removes labelled containers older than 5 min (every minute); real-engine test with a shifted clock (stale removed, fresh and unlabelled kept)
+- [x] **2.9.10** Images pulled at start-up (GHCR credentials for private images) — `Sandbox/ImagePuller` (registry host from the image name, `AuthConfig` when credentials set; a failed pull is fine if the image is present locally, else retried)
 
 ### 2.10 Hostile-submission suite
 - [ ] **2.10.1** Cases: network, infinite loop, 2 GB allocation, process spawning, `/etc`+`/opt` writes, fake result JSON, correct solution — each with `expected.json`
@@ -603,6 +603,10 @@ Record every deviation from `build_plan.md` / the guide and why — future-you w
 | 2026-12-10 | Sandbox image on **chiseled** `runtime:10.0-noble-chiseled` (guide 03 sketch: Debian runtime + `useradd`), numeric `USER 10001`; runner published **ReadyToRun** for the build's `TARGETARCH`; no `problems/` copied (the guide sketch still copies them — superseded by ADR 0005) | No shell or package manager leaves an escaped process nothing to live off (threat model); a uid needs no passwd entry. Every submission is a fresh container: without R2R, JIT-compiling Roslyn would add seconds to each run (measured ~1.1–1.4 s end to end with it). Invariant globalization makes string behaviour identical on every host |
 | 2026-12-10 | `--grader <kind>` honoured by the runner: an image refuses bundles for another grader (`InternalError`, reason on stderr) | The plan's ENTRYPOINT passes it; pinning turns a mis-routed job into a loud failure instead of grading by the wrong rules |
 | 2026-12-10 | `sandbox-daemon` also listens on its in-container Unix socket (`--host=unix:///var/run/docker.sock`, next to TCP 2375) | The plan's `docker compose exec -T sandbox-daemon docker load` failed: with only `--host=tcp://…` the CLI inside the container finds no socket. The socket exists only inside the (already privileged) DinD container — never the host's; the worker still uses TCP |
+| 2026-12-10 | Worker uses **`Docker.DotNet.Enhanced` 4.2.0** (plan: `Docker.DotNet`) | The original package is unmaintained; the fork keeps the namespace/API, is what Testcontainers uses, and 4.2.0 is Testcontainers 4.12's version — one Docker client under central transitive pinning. 4.x builds clients with `DockerClientBuilder` (the guide's `DockerClientConfiguration` is 3.x) |
+| 2026-12-10 | Worker job policy: an infrastructure failure (daemon, bundle not back-filled, NATS) naks with 5 s/10 s delay; the **last** of 3 deliveries publishes `InternalError` instead; OOM kill → `BudgetExceeded`; malformed job → terminate | The guide publishes `InternalError` on the first exception — that turns a 2-second daemon blip into a failed submission. Retrying keeps transient failures invisible, and the last attempt still guarantees a final result. Exceeding the memory limit is the learner's program, not our failure (hostile README allows BudgetExceeded) |
+| 2026-12-10 | New test projects `Worker.UnitTests` and `Worker.IntegrationTests`; the latter runs real sandboxes on the local Docker engine (`CODEBENCH_TEST_DOCKER_HOST` overrides) + Testcontainers NATS; CI builds `codebench-sandbox-algorithms:dev` before `dotnet test` and builds the worker image in `compose-build` | The worker's correctness is mostly about real containers (attach/stdin, wall clock, OOM, removal) — mocks can't show those. Tests use the local engine; only the deployed worker is bound to `DOCKER_HOST` = the sandbox daemon (SB-02) |
+| 2026-12-10 | Fixed `src/Worker/Dockerfile`: `useradd --uid 10001 app` failed (exit 9) — .NET runtime images already ship a non-root `app` user; now `USER $APP_UID` like the API, `.editorconfig` copied in | The worker image had never been built (no compose/CI build of the `grading` profile). Uid 10001 stays reserved for the sandboxes the worker starts |
 | 2026-12-04 | `HybridCacheExtensions.GetOrCreateUnlessNullAsync` replaces "GetOrCreate, then RemoveAsync on null" in `UserResolutionMiddleware`, `GetProblem`, `PermissionProvider` | **Bug (flaky CI on PR #24, `GetMe_Should_FindUser_When_ProvisionedAfterFirstRequest`):** HybridCache's Redis write of a cached `null` could land after the `RemoveAsync`, so a just-provisioned user (or just-published problem) stayed 404 until expiry (30 / 10 min). Now misses are never written and a cached `null` is never trusted. Deterministic unit test reproduces the race; probe-tested against the old behaviour |
 | 2026-12-04 | Dependabot ignores blocked **majors** only: eslint / @eslint/js 10, typescript 7 (web + marketing), @types/node beyond the Node LTS, dotnet/sdk·aspnet·runtime 11, node image majors | Dependabot PR #26 (eslint 10) failed `npm ci` with ERESOLVE: eslint-plugin-jsx-a11y 6.10.2 peers eslint ≤ ^9. Peer ranges verified: typescript-eslint `<6.1.0`, @astrojs/check `^5 || ^6`. Each ignore names its lift condition in dependabot.yml; minor/patch updates keep flowing |
 | 2026-12-04 | API Dockerfile copies `Contracts.csproj` before `dotnet restore` | The restore layer skipped the referenced project ("Skipping project … Contracts.csproj because it was not found"), so the cached restore was incomplete; seen in the same failed Dependabot CI run |

@@ -14,6 +14,8 @@ services:
   redis:          { ports: ["127.0.0.1:16379:6379"] }
   nats:           { ports: ["127.0.0.1:4222:4222", "127.0.0.1:8222:8222"] }
   sandbox-daemon: { ports: ["127.0.0.1:2375:2375"] }   # dev only: lets a host-run worker reach it
+  # --profile grading in dev: grade with the locally built image (scripts/load-sandbox-image.ps1) — GHCR images come with Phase 3.
+  worker:         { environment: { Sandbox__Images__algorithms: "codebench-sandbox-algorithms:dev" } }
   observability:
     ports:
       - "127.0.0.1:3000:3000"   # Grafana

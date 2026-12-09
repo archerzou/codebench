@@ -16,10 +16,17 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <!-- JetStream + object store; the worker's only backend connection (AR-02) -->
     <PackageReference Include="NATS.Net" />
+    <!-- The sandbox daemon's API over DOCKER_HOST (tcp://sandbox-daemon:2375) — never the host socket (SB-02) -->
+    <PackageReference Include="Docker.DotNet.Enhanced" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Contracts\Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Worker.UnitTests" />
+    <InternalsVisibleTo Include="Worker.IntegrationTests" />
   </ItemGroup>
 
 </Project>

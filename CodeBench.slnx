@@ -22,5 +22,7 @@
     <Project Path="tests/ArchitectureTests/ArchitectureTests.csproj" />
     <Project Path="tests/IntegrationTests/IntegrationTests.csproj" />
     <Project Path="tests/Sandbox.Runner.UnitTests/Sandbox.Runner.UnitTests.csproj" />
+    <Project Path="tests/Worker.UnitTests/Worker.UnitTests.csproj" />
+    <Project Path="tests/Worker.IntegrationTests/Worker.IntegrationTests.csproj" />
   </Folder>
 </Solution>

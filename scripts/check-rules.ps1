@@ -316,7 +316,8 @@ $nsRoots = [ordered]@{
     'src\Web.Api' = 'Web.Api'; 'src\Contracts' = 'CodeBench.Contracts'; 'src\Worker' = 'CodeBench.Worker'
     'src\Sandbox.Runner' = 'CodeBench.Sandbox.Runner'; 'tests\Web.Api.UnitTests' = 'Web.Api.UnitTests'
     'tests\IntegrationTests' = 'IntegrationTests'; 'tests\ArchitectureTests' = 'ArchitectureTests'
-    'tests\Sandbox.Runner.UnitTests' = 'Sandbox.Runner.UnitTests'
+    'tests\Sandbox.Runner.UnitTests' = 'Sandbox.Runner.UnitTests'; 'tests\Worker.UnitTests' = 'Worker.UnitTests'
+    'tests\Worker.IntegrationTests' = 'Worker.IntegrationTests'
 }
 $nm02 = foreach ($f in $csTyped) {
     $rel = Rel $f
