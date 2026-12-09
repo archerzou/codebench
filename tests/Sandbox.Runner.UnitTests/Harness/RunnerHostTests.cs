@@ -13,7 +13,7 @@ public sealed class RunnerHostTests
 {
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
-    private static (string[] Lines, string Diagnostics) Run(byte[] input)
+    private static (string[] Lines, string Diagnostics) Run(byte[] input, string? imageGrader = null)
     {
         using var stdin = new MemoryStream(input);
         using var stdout = new MemoryStream();
@@ -26,7 +26,7 @@ public sealed class RunnerHostTests
         Console.SetOut(console);
         try
         {
-            RunnerHost.Run(stdin, stdout, diagnostics).ShouldBe(0);
+            RunnerHost.Run(stdin, stdout, diagnostics, imageGrader).ShouldBe(0);
         }
         finally
         {
@@ -107,5 +107,35 @@ public sealed class RunnerHostTests
 
         ResultOf(lines).Verdict.ShouldBe(Verdicts.InternalError);
         diagnostics.ShouldContain("no grader for 'database'");
+    }
+
+    [Fact]
+    public void Run_Should_RefuseABundleForAnotherGrader_When_TheImageIsPinned()
+    {
+        // The algorithms image (ENTRYPOINT … --grader algorithms) receives a job meant for another image.
+        ProblemBundle bundle = RepositoryBundles.For("sum-of-evens") with { GraderKind = "refactoring" };
+        byte[] input = JsonSerializer.SerializeToUtf8Bytes(new SandboxRunRequest(bundle, "x", true), WireJson);
+
+        (string[] lines, string diagnostics) = Run(input, imageGrader: "algorithms");
+
+        ResultOf(lines).Verdict.ShouldBe(Verdicts.InternalError);
+        diagnostics.ShouldContain("This image grades 'algorithms' but the bundle is for 'refactoring'");
+    }
+
+    [Fact]
+    public void Run_Should_Grade_When_TheBundleMatchesThePinnedGrader()
+    {
+        (string[] lines, _) = Run(Request(RepositoryBundles.ReferenceOf("sum-of-evens")), imageGrader: "algorithms");
+
+        ResultOf(lines).Verdict.ShouldBe(Verdicts.Accepted);
+    }
+
+    [Theory]
+    [InlineData(new[] { "--grader", "algorithms" }, "algorithms")]
+    [InlineData(new string[0], null)]
+    [InlineData(new[] { "--grader" }, null)]
+    public void GraderArgument_Should_ReadTheValueAfterTheFlag_When_Present(string[] args, string? expected)
+    {
+        RunnerHost.GraderArgument(args).ShouldBe(expected);
     }
 }

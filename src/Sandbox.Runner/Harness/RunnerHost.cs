@@ -24,7 +24,12 @@ internal static class RunnerHost
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
-    public static int Run(Stream stdin, Stream stdout, TextWriter diagnostics)
+    /// <param name="imageGrader">
+    /// The grader kind this image was built for (<c>--grader</c> in its ENTRYPOINT). A bundle of another kind is refused:
+    /// a job routed to the wrong image fails loudly as <c>InternalError</c> instead of being graded by the wrong rules.
+    /// Null (tests, local runs) accepts any kind this runner implements.
+    /// </param>
+    public static int Run(Stream stdin, Stream stdout, TextWriter diagnostics, string? imageGrader = null)
     {
         ArgumentNullException.ThrowIfNull(stdin);
         ArgumentNullException.ThrowIfNull(stdout);
@@ -40,7 +45,7 @@ internal static class RunnerHost
         SandboxRunResult result;
         try
         {
-            result = Grade(stdin);
+            result = Grade(stdin, imageGrader);
         }
         catch (Exception exception) when (exception is InvalidDataException or JsonException or NotSupportedException)
         {
@@ -66,9 +71,30 @@ internal static class RunnerHost
 
     internal static SandboxRunResult InternalError() => new(Verdicts.InternalError, null, []);
 
-    private static SandboxRunResult Grade(Stream stdin)
+    /// <summary>The value after <c>--grader</c>, if present (the image's ENTRYPOINT sets it).</summary>
+    public static string? GraderArgument(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        for (int i = 0; i < args.Count - 1; i++)
+        {
+            if (args[i] == "--grader")
+            {
+                return args[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    private static SandboxRunResult Grade(Stream stdin, string? imageGrader)
     {
         SandboxRunRequest request = Read(stdin);
+        if (imageGrader is not null && !string.Equals(request.Bundle.GraderKind, imageGrader, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                $"This image grades '{imageGrader}' but the bundle is for '{request.Bundle.GraderKind}'.");
+        }
+
         return request.Bundle.GraderKind switch
         {
             "algorithms" => AlgorithmsGrader.Grade(request),
