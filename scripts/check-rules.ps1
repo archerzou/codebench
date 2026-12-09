@@ -129,7 +129,8 @@ foreach ($file in (Get-SourceFiles $features)) {
 Report 'AR-05' 'No cross-feature Command/Query/Handler/Validator/Endpoint references' $crossHits
 
 # AR-06 API never references Worker / Runner
-Report 'AR-06' 'Web.Api does not reference Worker or Sandbox.Runner' (Find (Get-SourceFiles $api '*.csproj') 'Worker\.csproj|Sandbox\.Runner')
+# Only real references count: InternalsVisibleTo for the runner's test assembly is not one.
+Report 'AR-06' 'Web.Api does not reference Worker or Sandbox.Runner' (Find (Get-SourceFiles $api '*.csproj') '<ProjectReference[^>]*(Worker|Sandbox\.Runner)\.csproj')
 
 # AR-08 NATS subjects only from Contracts.Subjects
 Report 'AR-08' 'No string-literal NATS subjects outside Contracts' (Find ($srcFiles | Where-Object { $_.FullName -notlike "$contracts*" }) '"(jobs|results)\.[a-z.>]+"')
@@ -315,6 +316,7 @@ $nsRoots = [ordered]@{
     'src\Web.Api' = 'Web.Api'; 'src\Contracts' = 'CodeBench.Contracts'; 'src\Worker' = 'CodeBench.Worker'
     'src\Sandbox.Runner' = 'CodeBench.Sandbox.Runner'; 'tests\Web.Api.UnitTests' = 'Web.Api.UnitTests'
     'tests\IntegrationTests' = 'IntegrationTests'; 'tests\ArchitectureTests' = 'ArchitectureTests'
+    'tests\Sandbox.Runner.UnitTests' = 'Sandbox.Runner.UnitTests'
 }
 $nm02 = foreach ($f in $csTyped) {
     $rel = Rel $f

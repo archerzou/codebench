@@ -1,0 +1,113 @@
+using System.Text;
+using System.Text.Json;
+using CodeBench.Contracts;
+using CodeBench.Sandbox.Runner.Graders.Algorithms;
+
+namespace CodeBench.Sandbox.Runner.Harness;
+
+/// <summary>
+/// The runner's whole life (2.7.1, 2.7.7, SB-04/SB-05):
+/// <list type="number">
+/// <item>Create a nonce — a local of this method only — and print <c>CODEBENCH-NONCE {nonce}</c> before reading or
+/// compiling anything the learner wrote.</item>
+/// <item>Silence <see cref="Console"/> (user output is ignored anyway; this stops it crowding out the result within the
+/// worker's 1 MB read) — the result goes to the <b>raw</b> stdout stream captured up front, which
+/// <c>Console.SetOut</c> in user code can't redirect.</item>
+/// <item>Read one <see cref="SandboxRunRequest"/> from stdin (capped), dispatch on the grader kind, write exactly one
+/// result block. Anything that isn't the learner's fault becomes <c>InternalError</c>, with the reason on stderr.</item>
+/// </list>
+/// </summary>
+internal static class RunnerHost
+{
+    /// <summary>Bundle + code; generators keep large inputs out of the bundle, so this is generous.</summary>
+    internal const int MaxInputBytes = 16 * 1024 * 1024;
+
+    private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
+
+    public static int Run(Stream stdin, Stream stdout, TextWriter diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(stdin);
+        ArgumentNullException.ThrowIfNull(stdout);
+        ArgumentNullException.ThrowIfNull(diagnostics);
+
+        string nonce = Guid.NewGuid().ToString("N");
+        WriteLine(stdout, RunnerProtocol.NoncePrefix + nonce);
+
+        TextWriter originalOut = Console.Out, originalError = Console.Error;
+        Console.SetOut(TextWriter.Null);
+        Console.SetError(TextWriter.Null);
+
+        SandboxRunResult result;
+        try
+        {
+            result = Grade(stdin);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or NotSupportedException)
+        {
+            diagnostics.WriteLine("Bundle or request invalid: " + exception.Message);
+            result = InternalError();
+        }
+#pragma warning disable CA1031 // Last line of defence: whatever happened, the worker must get exactly one result block.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            diagnostics.WriteLine("Runner failure: " + exception);
+            result = InternalError();
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            Console.SetError(originalError);
+        }
+
+        WriteResult(stdout, nonce, result);
+        return 0;
+    }
+
+    internal static SandboxRunResult InternalError() => new(Verdicts.InternalError, null, []);
+
+    private static SandboxRunResult Grade(Stream stdin)
+    {
+        SandboxRunRequest request = Read(stdin);
+        return request.Bundle.GraderKind switch
+        {
+            "algorithms" => AlgorithmsGrader.Grade(request),
+            _ => throw new InvalidDataException($"This runner has no grader for '{request.Bundle.GraderKind}'.")
+        };
+    }
+
+    private static SandboxRunRequest Read(Stream stdin)
+    {
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[81_920];
+        int read;
+        while ((read = stdin.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            if (buffer.Length + read > MaxInputBytes)
+            {
+                throw new InvalidDataException($"Input is larger than {MaxInputBytes / (1024 * 1024)} MB.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        SandboxRunRequest? request = JsonSerializer.Deserialize<SandboxRunRequest>(buffer.GetBuffer().AsSpan(0, (int)buffer.Length), WireJson);
+        return request is { Bundle: not null, Code: not null }
+            ? request
+            : throw new InvalidDataException("Input is not a SandboxRunRequest.");
+    }
+
+    /// <summary>One write: begin marker, the JSON on a single line, end marker.</summary>
+    private static void WriteResult(Stream stdout, string nonce, SandboxRunResult result)
+    {
+        string json = JsonSerializer.Serialize(result, WireJson);
+        WriteLine(stdout, $"{RunnerProtocol.BeginPrefix}{nonce}\n{json}\n{RunnerProtocol.EndPrefix}{nonce}");
+    }
+
+    private static void WriteLine(Stream stdout, string text)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(text + "\n");
+        stdout.Write(bytes, 0, bytes.Length);
+        stdout.Flush();
+    }
+}

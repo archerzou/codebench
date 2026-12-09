@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.8 · **Last updated:** 2026-12-08 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.9 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -574,7 +574,9 @@ record type and subject. Messages carry slug + version, **never** hidden tests (
 
 Object store `problem-bundles`, key `{slug}/v{version}` (`Buckets.ProblemBundleKey`), body `Contracts.ProblemBundle`.
 Never overwrite a key; the worker caches by key. Write only through `ProblemBundlePublisher` (checks the key, then
-puts); the bundle never contains the reference solution.
+puts). The bundle carries the reference solution **only** when a test expects `{"$ref": "reference"}` — the
+sandbox must run it to compute those expectations (CLAUDE.md invariant: hidden tests and the reference travel only
+API → NATS → worker → sandbox stdin, never to a browser).
 
 ---
 
@@ -614,13 +616,18 @@ in `finally`. A janitor removes `codebench.submission`-labelled containers older
 
 Stdout capped at 1 MB; JSON taken only between the per-run nonce markers generated before user code
 loads; anything that fails validation becomes `InternalError`. User-printed JSON is ignored.
+Protocol (`Contracts.RunnerProtocol`): first line `CODEBENCH-NONCE {nonce}`, then exactly one
+`CODEBENCH-RESULT-BEGIN {nonce}` · `SandboxRunResult` JSON · `CODEBENCH-RESULT-END {nonce}`. The runner keeps the nonce in a
+local only, silences `Console` while user code runs, and writes the block to the raw stdout stream captured at start.
 
 ---
 
 ### SB-05 🟠 The runner rejects oversize input and loads user code collectibly
 
 Code > 64 KB rejected; compiled with Roslyn against an allow-list of references; loaded into a
-**collectible** `AssemblyLoadContext`; tests run single-threaded for meaningful allocation numbers.
+**collectible** `AssemblyLoadContext`; tests run single-threaded for meaningful allocation numbers. The reference
+solution (for `$ref` tests) runs in its own collectible context, unloaded **before** the submission is compiled.
+Generators use a fixed PRNG (SplitMix64), never `System.Random`, so expectations are reproducible everywhere.
 The allow-list is convenience, **not** a security boundary — the container is.
 
 ---
@@ -1351,6 +1358,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.6 | 2026-12-06 | Code-review fixes for 2.2 become rules: DM-09 (row-spanning limits under an advisory lock, deterministic race test), DM-10 (`Truncate`, surrogate-safe), QY-03 paging overflow, EP-02 rows for `Unauthorized` (401 + challenge), `Forbidden` (403), `Unavailable` (503) |
 | 1.7 | 2026-12-07 | SC-07 config placement (appsettings / Development / user-secrets / compose env); SC-01 check also scans committed `appsettings*.json` for passwords and credential URLs (probe-tested) |
 | 1.8 | 2026-12-08 | PR #38 review: DM-07 extends `xmin` tokens to rows concurrent consumers write (`Submission`, `UserProblemProgress`); MQ-04 per-row backoff so failing rows can't starve the claim; SC-01 also catches JSON `"Password"` properties and `$`-prefixed literals (only whole `${VAR}`/`<…>` placeholders exempt) |
+| 1.9 | 2026-12-10 | 2.7 runner: MQ-06 — the bundle carries the reference only for `$ref` tests; SB-04 protocol details (`RunnerProtocol`); SB-05 reference unloaded before user code, deterministic generators; AR-06 check matches `ProjectReference` only |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

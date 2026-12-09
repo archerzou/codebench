@@ -11,7 +11,7 @@ namespace Web.Api.Messaging;
 
 /// <summary>
 /// Writes a problem's current published version to the object store as <c>{slug}/v{version}</c> (2.4, guide 09,
-/// ADR 0005) — the only way graders get tests, hidden ones included. A key is <b>never overwritten</b> (MQ-06): a
+/// ADR 0005) — the only way graders get tests, hidden ones included (and the reference, when a test needs it). A key is <b>never overwritten</b> (MQ-06): a
 /// published version's content is immutable (DM-08), so an existing key already holds this exact bundle. Creates the
 /// bucket if needed, so it also works in the one-shot <c>--seed</c> run, where <see cref="JetStreamSetup"/> doesn't.
 /// Callers: the seeder, <see cref="ProblemBundleBackfill"/> at start-up, and <c>PublishProblem</c> (Phase 3A).
@@ -68,7 +68,11 @@ internal sealed class ProblemBundlePublisher(
         return written;
     }
 
-    /// <summary>The bundle for <paramref name="problem"/>'s current version. Never includes the reference solution.</summary>
+    /// <summary>
+    /// The bundle for <paramref name="problem"/>'s current version. The reference solution is included only when a test's
+    /// expected value is <c>{"$ref": "reference"}</c> — the sandbox computes those expectations by running it (guide 09).
+    /// Like hidden tests, it travels only to the sandbox, never to a browser.
+    /// </summary>
     internal static ProblemBundle Build(Problem problem, IReadOnlyList<TestCase> tests)
     {
         ArgumentNullException.ThrowIfNull(problem);
@@ -93,7 +97,23 @@ internal sealed class ProblemBundlePublisher(
             problem.SeedSql,
             problem.Model,
             JsonText.ParseOrNull(problem.PlanRulesJson),
-            JsonText.ParseOrNull(problem.MetricsJson));
+            JsonText.ParseOrNull(problem.MetricsJson),
+            tests.Any(t => IsReferenceExpectation(t.ExpectedJson)) ? problem.ReferenceSolution : null);
+    }
+
+    /// <summary><c>{"$ref": "reference"}</c>: "run the reference solution on the same input" (guide 09).</summary>
+    internal static bool IsReferenceExpectation(string? expectedJson)
+    {
+        if (string.IsNullOrWhiteSpace(expectedJson))
+        {
+            return false;
+        }
+
+        JsonElement expected = JsonText.Parse(expectedJson);
+        return expected.ValueKind == JsonValueKind.Object
+               && expected.TryGetProperty("$ref", out JsonElement target)
+               && target.ValueKind == JsonValueKind.String
+               && target.GetString() == "reference";
     }
 
     /// <summary>camelCase JSON, the same wire format as the outbox payloads.</summary>
