@@ -616,7 +616,8 @@ mounted only into Traefik (read-only, labels). ADR 0002. `DOCKER_HOST` must be a
 
 `CancelAfter(TimeoutSeconds)` → `KillContainerAsync` → `Verdict = Timeout`; `RemoveContainerAsync(Force)`
 in `finally`. A janitor removes `codebench.submission`-labelled containers older than 5 minutes.
-An OOM kill (`State.OOMKilled`) is `BudgetExceeded` (the learner's memory, not our failure). The worker builds its
+An OOM kill (`State.OOMKilled`) is `BudgetExceeded` (the learner's memory, not our failure) — and so is a managed
+`OutOfMemoryException` (the GC heap hard limit, 75 % of the container limit, can fire first; the runner reports it). The worker builds its
 `DockerClient` only from an explicit `DOCKER_HOST` and fails start-up without it — never a default socket (SB-02).
 Every Docker call is time-boxed: attach + start by `StartupTimeoutSeconds` (a hang is an infrastructure failure →
 retry), kill and remove by 30 s each; a failing kill is logged and the verdict stays `Timeout`.
@@ -1371,7 +1372,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.8 | 2026-12-08 | PR #38 review: DM-07 extends `xmin` tokens to rows concurrent consumers write (`Submission`, `UserProblemProgress`); MQ-04 per-row backoff so failing rows can't starve the claim; SC-01 also catches JSON `"Password"` properties and `$`-prefixed literals (only whole `${VAR}`/`<…>` placeholders exempt) |
 | 1.9 | 2026-12-10 | 2.7 runner: MQ-06 — the bundle carries the reference only for `$ref` tests; SB-04 protocol details (`RunnerProtocol`); SB-05 reference unloaded before user code, deterministic generators; AR-06 check matches `ProjectReference` only |
 | 1.10 | 2026-12-10 | 2.9 worker: SB-03 — OOM kill is BudgetExceeded; `DOCKER_HOST` required, no default socket |
-| 1.11 | 2026-12-10 | PR #42 review: SB-01 CPU floor (`NanoCPUs` never 0); SB-02 `DOCKER_HOST` tcp-only; SB-03 time-boxed attach/start/kill/remove; MQ-03 worker publish retry with AckProgress + image-readiness gate |
+| 1.11 | 2026-12-10 | PR #42 review: SB-01 CPU floor (`NanoCPUs` never 0); SB-02 `DOCKER_HOST` tcp-only; SB-03 time-boxed attach/start/kill/remove; MQ-03 worker publish retry with AckProgress + image-readiness gate; SB-03 managed `OutOfMemoryException` → `BudgetExceeded` (CI failure) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

@@ -52,6 +52,14 @@ internal static class RunnerHost
             diagnostics.WriteLine("Bundle or request invalid: " + exception.Message);
             result = InternalError();
         }
+        catch (OutOfMemoryException)
+        {
+            // The GC's heap hard limit (75 % of the container's memory limit) can fire before the cgroup OOM killer does —
+            // which one wins depends on the host. Either way the learner's program used up its memory budget; the user's
+            // frames are gone by now, so their allocations are collectable and the block below can still be written.
+            diagnostics.WriteLine("Out of memory (managed heap limit reached)");
+            result = MemoryExceeded();
+        }
 #pragma warning disable CA1031 // Last line of defence: whatever happened, the worker must get exactly one result block.
         catch (Exception exception)
 #pragma warning restore CA1031
@@ -70,6 +78,10 @@ internal static class RunnerHost
     }
 
     internal static SandboxRunResult InternalError() => new(Verdicts.InternalError, null, []);
+
+    /// <summary>Same verdict the worker reports for a cgroup OOM kill (it adds the limit in MB, which only it knows).</summary>
+    internal static SandboxRunResult MemoryExceeded() =>
+        new(Verdicts.BudgetExceeded, "Out of memory: the program exceeded its memory limit.", []);
 
     /// <summary>The value after <c>--grader</c>, if present (the image's ENTRYPOINT sets it).</summary>
     public static string? GraderArgument(IReadOnlyList<string> args)

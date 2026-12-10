@@ -123,6 +123,19 @@ public sealed class RunnerHostTests
     }
 
     [Fact]
+    public void Run_Should_ReportBudgetExceeded_When_TheSolutionRunsOutOfManagedMemory()
+    {
+        // Stands in for the GC heap hard limit firing inside a container (deterministic: no real allocation storm here).
+        (string[] lines, string diagnostics) = Run(Request(
+            "public class Solution { public long SumOfEvens(int[] nums) => throw new System.OutOfMemoryException(); }"));
+
+        SandboxRunResult result = ResultOf(lines);
+        result.Verdict.ShouldBe(Verdicts.BudgetExceeded);
+        result.CompilerOutput.ShouldNotBeNull().ShouldContain("memory limit");
+        diagnostics.ShouldContain("Out of memory");
+    }
+
+    [Fact]
     public void Run_Should_Grade_When_TheBundleMatchesThePinnedGrader()
     {
         (string[] lines, _) = Run(Request(RepositoryBundles.ReferenceOf("sum-of-evens")), imageGrader: "algorithms");

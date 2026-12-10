@@ -81,7 +81,9 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
     [Fact]
     public async Task RunAsync_Should_ReportBudgetExceeded_When_TheMemoryLimitKillsTheProcess()
     {
-        // Keeps every block reachable, so the GC can't help: the cgroup OOM killer ends it.
+        // Keeps every block reachable, so the GC can't help. Which limit ends it depends on the host: the cgroup OOM killer
+        // (worker reads State.OOMKilled) or the GC heap hard limit (runner reports it) — both must be BudgetExceeded.
+        // CI (GitHub runner) hit the second; Docker Desktop the first.
         const string Hog = """
             public class Solution
             {
@@ -97,7 +99,29 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
         (SandboxRunResult result, _) = await RunAsync(job);
 
         result.Verdict.ShouldBe(Verdicts.BudgetExceeded);
-        result.CompilerOutput.ShouldNotBeNull().ShouldContain("128 MB memory limit");
+        result.CompilerOutput.ShouldNotBeNull().ShouldContain("memory limit");
+        await ShouldBeRemovedAsync(job);
+    }
+
+    [Fact]
+    public async Task RunAsync_Should_ReportBudgetExceeded_When_TheManagedHeapLimitIsHit()
+    {
+        // One allocation bigger than the GC heap hard limit: OutOfMemoryException on every host, before the cgroup
+        // notices — the path CI took for the test above. Must not become InternalError. The array escapes into a static
+        // (else .NET 10's JIT folds `new byte[n].Length` and never allocates).
+        const string Huge = """
+            public class Solution
+            {
+                public static byte[] Kept = [];
+                public long SumOfEvens(int[] nums) { Kept = new byte[512 * 1024 * 1024 + nums.Length]; return Kept.LongLength; }
+            }
+            """;
+        GradeRequested job = SandboxEnvironment.Job(Huge, memoryMb: 128);
+
+        (SandboxRunResult result, _) = await RunAsync(job);
+
+        result.Verdict.ShouldBe(Verdicts.BudgetExceeded);
+        result.CompilerOutput.ShouldNotBeNull().ShouldContain("memory limit");
         await ShouldBeRemovedAsync(job);
     }
 
