@@ -22,7 +22,8 @@ src/Worker            grading orchestrator (CodeBench.Worker) — NATS + sandbox
 src/Sandbox.Runner    grader harness inside sandbox images (CodeBench.Sandbox.Runner)
 sandbox-images/       one Dockerfile per grader kind
 problems/<slug>/problem.yaml        seed data only (loaded once by the seeder); the DB is the source of truth afterwards
-tests/                Web.Api.UnitTests, IntegrationTests (Testcontainers), ArchitectureTests, hostile-submissions/
+tests/                Web.Api.UnitTests, IntegrationTests (Testcontainers), ArchitectureTests, Sandbox.Runner.UnitTests,
+                      Worker.UnitTests, Worker.IntegrationTests (real sandboxes: needs the 2.8 image), hostile-submissions/
 deploy/               docker-compose.yml (+ .dev.yml), .env.example; real deploy/.env is git-ignored
 docs/                 guide/, adr/, recon.md, feature-map.md, api-contract.md
 ```

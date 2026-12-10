@@ -149,7 +149,9 @@ services:
     privileged: true                    # required by Docker-in-Docker
     environment:
       DOCKER_TLS_CERTDIR: ""            # plain TCP on the internal exec network
-    command: ["--host=tcp://0.0.0.0:2375"]
+    # TCP for the worker (exec network); the in-container Unix socket lets operators run
+    # `docker compose exec sandbox-daemon docker load|images|run …` (build plan 2.8). Neither is the host's socket.
+    command: ["--host=tcp://0.0.0.0:2375", "--host=unix:///var/run/docker.sock"]
     volumes: [dind-data:/var/lib/docker]
     networks: [exec, egress]
 

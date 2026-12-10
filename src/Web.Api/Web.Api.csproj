@@ -64,6 +64,7 @@
     <InternalsVisibleTo Include="Web.Api.UnitTests" />
     <InternalsVisibleTo Include="IntegrationTests" />
     <InternalsVisibleTo Include="ArchitectureTests" />
+    <InternalsVisibleTo Include="Sandbox.Runner.UnitTests" />
   </ItemGroup>
 
 </Project>

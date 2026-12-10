@@ -195,12 +195,11 @@ dotnet user-secrets set "Clerk:Issuer" "https://YOUR-INSTANCE.clerk.accounts.dev
 dotnet user-secrets set "Clerk:WebhookSecret" "whsec_..."
 dotnet user-secrets set "Clerk:AuthorizedParties:0" "http://localhost:5173"
 
-# Worker
+# Worker — appsettings.Development.json already sets DOCKER_HOST=tcp://127.0.0.1:2375 (the dev override publishes
+# sandbox-daemon on localhost only) and Sandbox:Images:algorithms=codebench-sandbox-algorithms:dev
+# (load it with scripts/load-sandbox-image.ps1); only the NATS credentials are secret:
 cd ../Worker
-dotnet user-secrets init
 dotnet user-secrets set "ConnectionStrings:Nats" "nats://codebench:<pw>@127.0.0.1:4222"
-dotnet user-secrets set "Sandbox:Images:algorithms" "codebench-sandbox-algorithms:dev"
-# DOCKER_HOST=tcp://127.0.0.1:2375 as an environment variable (dev override publishes it on localhost only)
 ```
 
 **Use `127.0.0.1`, not `localhost`, for NATS.** On Windows `localhost` resolves to `::1` first, the dev override

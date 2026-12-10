@@ -34,6 +34,10 @@
     <PackageVersion Include="Svix" Version="2.10.0" />
     <!-- problems/*.yaml seed files -->
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <!-- Worker → sandbox-daemon. The maintained fork of Docker.DotNet (same namespace/API); 4.2.0 = what Testcontainers 4.12 uses, so transitive pinning agrees. -->
+    <PackageVersion Include="Docker.DotNet.Enhanced" Version="4.2.0" />
+    <!-- Roslyn: the sandbox runner compiles submissions in-process (AR-04). 5.0.0 = the .NET 10 GA compiler (C# 14), and the version EF Core Design pins transitively — one Roslyn in the solution. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <!-- Observability (OpenTelemetry) -->
     <PackageVersion Include="Npgsql.OpenTelemetry" Version="10.0.3" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.16.0" />

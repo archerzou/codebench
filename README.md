@@ -69,6 +69,8 @@ Local helpers (Windows):
 powershell -ExecutionPolicy Bypass -File scripts/add-hosts.ps1       # once: *.codebench.localhost for PowerShell 5.1 / .NET
 powershell -ExecutionPolicy Bypass -File scripts/webhook-tunnel.ps1  # Clerk webhooks: new URL each start → edit the
                                                                       # endpoint URL in Clerk; the secret stays the same
+powershell -ExecutionPolicy Bypass -File scripts/load-sandbox-image.ps1  # build the algorithms sandbox image and load it
+                                                                         # into sandbox-daemon (after Sandbox.Runner changes)
 ```
 
 Details: [guide 08 → Clerk webhooks on a local machine](docs/guide/08-config-and-secrets.md#clerk-webhooks-on-a-local-machine-quick-tunnel).

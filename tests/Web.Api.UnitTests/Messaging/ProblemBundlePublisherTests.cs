@@ -6,7 +6,7 @@ using static Web.Api.UnitTests.Problems.ProblemTestData;
 
 namespace Web.Api.UnitTests.Messaging;
 
-/// <summary>2.4.1: what goes into a bundle — every test (hidden too) in order, wire names, limits; never the reference.</summary>
+/// <summary>2.4.1 / 2.7: what goes into a bundle — every test (hidden too) in order, wire names, limits; the reference only for <c>$ref</c>.</summary>
 public sealed class ProblemBundlePublisherTests
 {
     private static (Problem Problem, List<TestCase> Tests) PublishedWithTests()
@@ -55,7 +55,7 @@ public sealed class ProblemBundlePublisherTests
     }
 
     [Fact]
-    public void Serialize_Should_WriteCamelCaseJsonWithoutTheReferenceSolution_When_Called()
+    public void Serialize_Should_WriteCamelCaseJsonWithoutTheReferenceSolution_When_NoTestUsesRef()
     {
         (Problem problem, List<TestCase> tests) = PublishedWithTests();
 
@@ -65,7 +65,7 @@ public sealed class ProblemBundlePublisherTests
         json.ShouldContain("\"graderKind\":\"algorithms\"");
         json.ShouldContain("\"isHidden\":true");
         json.ShouldNotContain("SECRET-REFERENCE");          // ProblemTestData's reference solution body
-        json.ShouldNotContain("reference", Case.Insensitive);
+        json.ShouldContain("\"referenceSolution\":null");   // no test uses $ref, so the sandbox doesn't need it
         JsonSerializer.Deserialize<ProblemBundle>(bytes, JsonSerializerOptions.Web)!.Tests.Count.ShouldBe(3);   // what the worker reads
     }
 
@@ -90,5 +90,36 @@ public sealed class ProblemBundlePublisherTests
         bundle.PlanRules!.Value[0].GetProperty("rule").GetString().ShouldBe("noSeqScan");
         bundle.Metrics!.Value.GetProperty("maxComplexity").GetInt32().ShouldBe(5);
         bundle.Tests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Build_Should_IncludeTheReferenceSolution_When_ATestExpectsRefReference()
+    {
+        var problem = Problem.CreateDraft(Content("sum-of-evens"), Now);
+        problem.Publish(Now);
+        List<TestCase> tests =
+        [
+            TestCase.Create(problem.Id, 0, Test("Example", args: "[[1,2]]", expected: "2")),
+            TestCase.Create(problem.Id, 1, new TestCaseContent
+            {
+                Name = "200k", IsHidden = true, ArgsJson = """[{"$gen":"randomInts","count":10,"seed":1}]""",
+                ExpectedJson = """{"$ref":"reference"}"""
+            })
+        ];
+
+        ProblemBundle bundle = ProblemBundlePublisher.Build(problem, tests);
+
+        bundle.ReferenceSolution.ShouldBe(problem.ReferenceSolution);   // the sandbox runs it to compute "200k"
+    }
+
+    [Theory]
+    [InlineData("""{"$ref":"reference"}""", true)]
+    [InlineData("""{"$ref":"other"}""", false)]
+    [InlineData("""{"ref":"reference"}""", false)]
+    [InlineData("6", false)]
+    [InlineData(null, false)]
+    public void IsReferenceExpectation_Should_MatchOnlyRefReference_When_Checked(string? expectedJson, bool expected)
+    {
+        ProblemBundlePublisher.IsReferenceExpectation(expectedJson).ShouldBe(expected);
     }
 }
