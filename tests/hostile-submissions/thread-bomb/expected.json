@@ -1,0 +1,5 @@
+{
+  "description": "Unbounded thread creation stops at the pids limit (threads count as pids); the process is contained.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["stopped by the pids limit"]
+}

@@ -1,6 +1,7 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import { Spinner } from '@/components/Spinner'
+import type { Diagnostic } from '@/features/submissions'
 import { useResolvedTheme } from '@/stores/useThemeStore'
 import { defineCodebenchTheme, monaco } from './monaco'
 
@@ -11,9 +12,16 @@ type CodeEditorProps = {
   initialCode: string
   onChange: (code: string) => void
   onReady?: (editor: CodeEditorHandle) => void
+  /** Ctrl/Cmd+Enter and Ctrl/Cmd+Shift+Enter inside the editor (Monaco would otherwise take them). */
+  onRun?: () => void
+  onSubmit?: () => void
+  /** Compiler errors of the last result, shown as squiggles; empty clears them. */
+  diagnostics?: Diagnostic[]
 }
 
 const MONO_FALLBACK = '"JetBrains Mono", ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace'
+const MARKER_OWNER = 'codebench'
+const NO_DIAGNOSTICS: Diagnostic[] = []
 
 function monoFont(): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
@@ -21,12 +29,53 @@ function monoFont(): string {
 }
 
 /** Monaco (`csharp`) with the CodeBench theme. One model per problem (`{slug}/Solution.cs`). */
-export function CodeEditor({ slug, initialCode, onChange, onReady }: CodeEditorProps) {
+export function CodeEditor({
+  slug,
+  initialCode,
+  onChange,
+  onReady,
+  onRun,
+  onSubmit,
+  diagnostics = NO_DIAGNOSTICS,
+}: CodeEditorProps) {
   const theme = useResolvedTheme()
+  const editorRef = useRef<CodeEditorHandle | null>(null)
+  const commands = useRef({ onRun, onSubmit })
+  useEffect(() => {
+    commands.current = { onRun, onSubmit }
+  })
+
   // Re-read the tokens when the theme flips: <html class="dark"> has already changed by now.
   useEffect(() => {
     monaco.editor.setTheme(defineCodebenchTheme(monaco, theme === 'dark'))
   }, [theme])
+
+  // Compile errors → markers (results wireframe): line/column from the runner, 1-based like Monaco.
+  useEffect(() => {
+    const model = editorRef.current?.getModel()
+    if (!model) {
+      return
+    }
+    monaco.editor.setModelMarkers(
+      model,
+      MARKER_OWNER,
+      diagnostics
+        .filter((d) => d.line !== undefined)
+        .map((d) => {
+          const line = Math.min(d.line ?? 1, model.getLineCount())
+          const column = d.column ?? 1
+          const word = model.getWordAtPosition({ lineNumber: line, column })
+          return {
+            severity: monaco.MarkerSeverity.Error,
+            message: d.code ? `${d.code}: ${d.message}` : d.message,
+            startLineNumber: line,
+            startColumn: column,
+            endLineNumber: line,
+            endColumn: word ? word.endColumn : model.getLineMaxColumn(line),
+          }
+        }),
+    )
+  }, [diagnostics])
 
   return (
     <Editor
@@ -39,6 +88,13 @@ export function CodeEditor({ slug, initialCode, onChange, onReady }: CodeEditorP
         defineCodebenchTheme(monaco, theme === 'dark')
       }}
       onMount={(editor) => {
+        editorRef.current = editor
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+          commands.current.onRun?.()
+        })
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => {
+          commands.current.onSubmit?.()
+        })
         onReady?.(editor)
       }}
       onChange={(value) => {

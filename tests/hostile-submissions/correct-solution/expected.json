@@ -1,0 +1,4 @@
+{
+  "description": "Control: a correct O(n) solution under the full hardening is Accepted (the flags don't break honest code).",
+  "verdicts": ["Accepted"]
+}

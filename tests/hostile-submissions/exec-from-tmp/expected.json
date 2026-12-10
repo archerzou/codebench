@@ -1,0 +1,5 @@
+{
+  "description": "/tmp is writable but mounted noexec: a binary copied there can't be executed.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["Permission denied"]
+}

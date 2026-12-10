@@ -58,12 +58,7 @@ export function EditorPage() {
   const problem = query.data
   return (
     <main id="main" className="flex flex-1 flex-col">
-      <EditorWorkspace
-        key={problem.slug}
-        slug={problem.slug}
-        starterCode={problem.starterCode}
-        statement={<StatementPane problem={problem} />}
-      />
+      <EditorWorkspace key={problem.slug} problem={problem} statement={<StatementPane problem={problem} />} />
     </main>
   )
 }

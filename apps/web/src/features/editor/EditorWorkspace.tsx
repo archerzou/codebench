@@ -1,29 +1,80 @@
-import { type ReactNode, useCallback, useRef } from 'react'
+import { type ReactNode, useCallback, useMemo, useRef } from 'react'
 import { FileCode2 } from 'lucide-react'
+import type { ProblemDetail } from '@/features/problems'
+import {
+  type Diagnostic,
+  parseDiagnostics,
+  ResultsPanel,
+  RunSubmitButtons,
+  useGrading,
+  useGradingShortcuts,
+} from '@/features/submissions'
 import { useEditorLayoutStore } from '@/stores/useEditorLayoutStore'
 import { CodeEditor, type CodeEditorHandle } from './CodeEditor'
-import { GradingActions } from './GradingActions'
 import { ResetDialog } from './ResetDialog'
 import { SplitHandle } from './SplitHandle'
 import { useDraft } from './useDraft'
 
 type EditorWorkspaceProps = {
-  slug: string
-  starterCode: string
+  problem: ProblemDetail
   statement: ReactNode
 }
 
-/** Two resizable columns ≥ 72 rem; stacked statement → editor → sticky actions below (editor wireframe). */
-export function EditorWorkspace({ slug, starterCode, statement }: EditorWorkspaceProps) {
+const NO_DIAGNOSTICS: Diagnostic[] = []
+
+/**
+ * Two resizable columns ≥ 72 rem; stacked statement → editor → results → sticky actions below (editor wireframe).
+ * Run / Submit / polling come from the submissions feature; the results drawer sits under the code.
+ */
+export function EditorWorkspace({ problem, statement }: EditorWorkspaceProps) {
+  const { slug, starterCode } = problem
   const draft = useDraft(slug, starterCode)
   const editorRef = useRef<CodeEditorHandle | null>(null)
+  const codeRef = useRef(draft.initial)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const statementPercent = useEditorLayoutStore((s) => s.statementPercent)
 
+  const grading = useGrading({
+    problemId: problem.id,
+    slug,
+    // Monaco's value when it is mounted; else the last value it reported (tests mock Monaco).
+    getCode: () => editorRef.current?.getValue() ?? codeRef.current,
+  })
+  useGradingShortcuts(grading.run, grading.submit)
+
+  const save = draft.save
+  const onChange = useCallback(
+    (code: string) => {
+      codeRef.current = code
+      save(code)
+    },
+    [save],
+  )
+
   const reset = useCallback(() => {
     draft.reset()
+    codeRef.current = starterCode
     editorRef.current?.setValue(starterCode)
   }, [draft, starterCode])
+
+  const result = grading.result.data
+  const compilerOutput = result?.verdict === 'compileError' ? result.compilerOutput : undefined
+  const diagnostics = useMemo(
+    () => (compilerOutput ? parseDiagnostics(compilerOutput) : NO_DIAGNOSTICS),
+    [compilerOutput],
+  )
+
+  const jumpTo = useCallback((diagnostic: Diagnostic) => {
+    const editor = editorRef.current
+    if (!editor || diagnostic.line === undefined) {
+      return
+    }
+    editor.setPosition({ lineNumber: diagnostic.line, column: diagnostic.column ?? 1 })
+    editor.revealLineInCenter(diagnostic.line)
+    editor.focus()
+  }, [])
+
+  const testCount = { run: problem.visibleTests.length, submit: problem.visibleTests.length + problem.hiddenTestCount }
 
   return (
     <div
@@ -55,7 +106,7 @@ export function EditorWorkspace({ slug, starterCode, statement }: EditorWorkspac
               }}
             />
             <div className="hidden editor:block">
-              <GradingActions />
+              <RunSubmitButtons grading={grading} showShortcuts />
             </div>
           </div>
         </div>
@@ -63,14 +114,23 @@ export function EditorWorkspace({ slug, starterCode, statement }: EditorWorkspac
           <CodeEditor
             slug={slug}
             initialCode={draft.initial}
-            onChange={draft.save}
+            onChange={onChange}
             onReady={(editor) => {
               editorRef.current = editor
             }}
+            onRun={grading.run}
+            onSubmit={grading.submit}
+            diagnostics={diagnostics}
           />
         </div>
+        <ResultsPanel
+          grading={grading}
+          testCount={testCount}
+          timeoutSeconds={problem.limits.timeoutSeconds}
+          onJumpTo={jumpTo}
+        />
         <div className="sticky bottom-0 flex justify-end border-t bg-surface p-3 editor:hidden">
-          <GradingActions />
+          <RunSubmitButtons grading={grading} />
         </div>
       </section>
     </div>

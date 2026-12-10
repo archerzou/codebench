@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.11 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.12 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -648,6 +648,12 @@ The allow-list is convenience, **not** a security boundary — the container is.
 
 `tests/hostile-submissions/` (network, infinite loop, 2 GB allocation, process spawning, filesystem
 writes, fake result JSON, correct solution) runs in CI against each image before it is pushed.
+The suite grades every case through the worker's own `SandboxRunner` (`scripts/test-sandbox.sh` →
+`Worker.IntegrationTests/Sandbox/HostileSubmissionsTests`), so it can never test weaker flags than production.
+Cases reach APIs outside the compile allow-list by reflection: the container must stop them (SB-05). Each
+`expected.json` lists verdicts and, where the verdict alone can't tell, a message fragment that proves *which*
+control fired. A hostile case never expects Accepted. Never loosen a flag or an expectation to make a case pass.
+**Check:** `check-rules.ps1` SB-06 (required cases present, each well-formed); behaviour via `dotnet test` / the script.
 
 ---
 
@@ -1373,6 +1379,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.9 | 2026-12-10 | 2.7 runner: MQ-06 — the bundle carries the reference only for `$ref` tests; SB-04 protocol details (`RunnerProtocol`); SB-05 reference unloaded before user code, deterministic generators; AR-06 check matches `ProjectReference` only |
 | 1.10 | 2026-12-10 | 2.9 worker: SB-03 — OOM kill is BudgetExceeded; `DOCKER_HOST` required, no default socket |
 | 1.11 | 2026-12-10 | PR #42 review: SB-01 CPU floor (`NanoCPUs` never 0); SB-02 `DOCKER_HOST` tcp-only; SB-03 time-boxed attach/start/kill/remove; MQ-03 worker publish retry with AckProgress + image-readiness gate; SB-03 managed `OutOfMemoryException` → `BudgetExceeded` (CI failure) |
+| 1.12 | 2026-12-10 | 2.10 hostile suite: SB-06 runs through the worker's `SandboxRunner`, reflection-based cases, message fragments, never-Accepted; `check-rules.ps1` SB-06 check |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an
