@@ -14,16 +14,23 @@ internal sealed class SandboxJanitor(IDockerClient docker, IDateTimeProvider clo
     internal static readonly TimeSpan MaxAge = TimeSpan.FromMinutes(5);
     internal static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
 
-    /// <summary>Removes stale sandboxes once; returns how many.</summary>
-    internal async Task<int> SweepAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Removes stale sandboxes once; returns how many. <paramref name="scopeLabel"/> (<c>key=value</c>) narrows the sweep
+    /// to containers that also carry it — tests use it so a sweep can only ever touch their own containers. Production
+    /// passes none: a worker cleans up after any crashed worker sharing the daemon.
+    /// </summary>
+    internal async Task<int> SweepAsync(CancellationToken cancellationToken, string? scopeLabel = null)
     {
+        var labels = new Dictionary<string, bool> { [SandboxRunner.SubmissionLabel] = true };
+        if (!string.IsNullOrWhiteSpace(scopeLabel))
+        {
+            labels[scopeLabel] = true;   // Docker ANDs label filters
+        }
+
         IList<ContainerListResponse> containers = await docker.Containers.ListContainersAsync(new ContainersListParameters
         {
             All = true,
-            Filters = new Dictionary<string, IDictionary<string, bool>>
-            {
-                ["label"] = new Dictionary<string, bool> { [SandboxRunner.SubmissionLabel] = true }
-            }
+            Filters = new Dictionary<string, IDictionary<string, bool>> { ["label"] = labels }
         }, cancellationToken);
 
         DateTime cutoff = clock.UtcNow - MaxAge;

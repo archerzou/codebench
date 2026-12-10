@@ -26,6 +26,9 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
     internal const string SandboxUser = "10001:10001";
     private const int MaxStderrBytes = 16 * 1024;
 
+    /// <summary>Kill and remove are bounded too, so cleanup itself can't hang a grading slot (the janitor catches leftovers).</summary>
+    internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
+
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
     public async Task<SandboxRunResult> RunAsync(GradeRequested job, ProblemBundle bundle, CancellationToken cancellationToken)
@@ -56,6 +59,11 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
         ArgumentNullException.ThrowIfNull(settings);
 
         long memoryBytes = job.MemoryMb * 1024L * 1024L;
+        long nanoCpus = (long)(settings.Cpus * 1_000_000_000);
+        if (nanoCpus < (long)(SandboxOptions.MinCpus * 1_000_000_000))
+        {
+            throw new ArgumentOutOfRangeException(nameof(settings), settings.Cpus, "A sandbox needs a CPU limit of at least 0.01 CPUs (SB-01).");
+        }
         return new CreateContainerParameters
         {
             Image = image,
@@ -78,7 +86,7 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
                 PidsLimit = settings.PidsLimit,
                 Memory = memoryBytes,
                 MemorySwap = memoryBytes,   // == Memory: no swap
-                NanoCPUs = (long)(settings.Cpus * 1_000_000_000),
+                NanoCPUs = nanoCpus,
                 Runtime = settings.Runtime,
                 AutoRemove = false          // removed by us in finally, after reading the exit state
             }
@@ -87,16 +95,53 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
 
     private async Task<SandboxRunResult> RunContainerAsync(string id, GradeRequested job, ProblemBundle bundle, CancellationToken cancellationToken)
     {
-        using MultiplexedStream stream = await docker.Containers.AttachContainerAsync(id, new ContainerAttachParameters
+        // Start-up has its own deadline (Sandbox:StartupTimeoutSeconds): a daemon that accepts attach/start and never
+        // answers can't hold a grading slot, and the learner's wall clock only starts once their program is running.
+        var startupTimeout = TimeSpan.FromSeconds(options.Value.StartupTimeoutSeconds);
+        MultiplexedStream stream;
+        using (var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
-            Stream = true,
-            Stdin = true,
-            Stdout = true,
-            Stderr = true
-        }, cancellationToken);
+            startup.CancelAfter(startupTimeout);
+            try
+            {
+                stream = await docker.Containers.AttachContainerAsync(id, new ContainerAttachParameters
+                {
+                    Stream = true,
+                    Stdin = true,
+                    Stdout = true,
+                    Stderr = true
+                }, startup.Token);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Sandbox {id} could not be attached within {startupTimeout.TotalSeconds:F0} s.", exception);
+            }
 
-        await docker.Containers.StartContainerAsync(id, new ContainerStartParameters(), cancellationToken);
+            try
+            {
+                await docker.Containers.StartContainerAsync(id, new ContainerStartParameters(), startup.Token);
+            }
+            catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                stream.Dispose();
+                throw new TimeoutException($"Sandbox {id} did not start within {startupTimeout.TotalSeconds:F0} s.", exception);
+            }
+            catch
+            {
+                stream.Dispose();   // then let the failure reach the consumer's retry
+                throw;
+            }
+        }
 
+        using (stream)
+        {
+            return await RunStartedAsync(id, stream, job, bundle, cancellationToken);
+        }
+    }
+
+    private async Task<SandboxRunResult> RunStartedAsync(
+        string id, MultiplexedStream stream, GradeRequested job, ProblemBundle bundle, CancellationToken cancellationToken)
+    {
         using var wallClock = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         wallClock.CancelAfter(TimeSpan.FromSeconds(job.TimeoutSeconds));
 
@@ -167,24 +212,32 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
             Encoding.UTF8.GetString(stderr.GetBuffer(), 0, (int)stderr.Length));
     }
 
+    /// <summary>
+    /// Best effort and bounded: whatever goes wrong (already exited, transport error, deadline), the caller keeps its
+    /// <c>Timeout</c> verdict and the forced removal in <c>finally</c> still runs.
+    /// </summary>
     private async Task KillAsync(string id)
     {
+        using var deadline = new CancellationTokenSource(CleanupTimeout);
         try
         {
-            await docker.Containers.KillContainerAsync(id, new ContainerKillParameters(), CancellationToken.None);
+            await docker.Containers.KillContainerAsync(id, new ContainerKillParameters(), deadline.Token);
         }
-        catch (DockerApiException exception)
+#pragma warning disable CA1031 // A failed kill must not turn a Timeout into a retry or an InternalError.
+        catch (Exception exception)
+#pragma warning restore CA1031
         {
-            logger.LogDebug(exception, "Kill of sandbox {ContainerId} failed (already exited?)", id);
+            logger.LogWarning(exception, "Kill of sandbox {ContainerId} failed; removal follows", id);
         }
     }
 
-    /// <summary>SB-03: always, with no cancellation token — a shutting-down worker still cleans up.</summary>
+    /// <summary>SB-03: always — not tied to the job's or the host's token (a stopping worker still cleans up), but bounded.</summary>
     private async Task RemoveAsync(string id)
     {
         try
         {
-            await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, CancellationToken.None);
+            using var deadline = new CancellationTokenSource(CleanupTimeout);
+            await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, deadline.Token);
         }
 #pragma warning disable CA1031 // Cleanup must never mask the result; the janitor removes anything left behind.
         catch (Exception exception)

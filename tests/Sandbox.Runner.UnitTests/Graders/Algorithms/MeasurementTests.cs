@@ -50,4 +50,32 @@ public sealed class MeasurementTests
         measured.Exception.ShouldBeNull();
         measured.ReturnValue.ShouldBe(1);
     }
+
+    [Fact]
+    public void Of_Should_TimeTheDeferredWork_When_TheMethodReturnsAnIterator()
+    {
+        // A yield iterator: without materialising inside the window, only its creation (nanoseconds) would be timed.
+        Measurement measured = Measure("public IEnumerable<int> F(int[] xs) { foreach (var x in xs) { System.Threading.Thread.Sleep(20); yield return x; } }");
+
+        measured.Exception.ShouldBeNull();
+        measured.ElapsedMicros.ShouldBeGreaterThanOrEqualTo(55_000);   // 3 elements × 20 ms
+        measured.ReturnValue.ShouldBeOfType<List<object?>>().ShouldBe([1, 2, 3]);
+    }
+
+    [Fact]
+    public void Of_Should_BlameTheLearner_When_TheIteratorThrowsWhileEnumerated()
+    {
+        Measurement measured = Measure("public IEnumerable<int> F(int[] xs) { yield return 1; throw new InvalidOperationException(\"late\"); }");
+
+        measured.Exception.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe("late");
+    }
+
+    [Fact]
+    public void Materialize_Should_KeepNormalAnswersAsTheyAre_When_NothingIsLazy()
+    {
+        int[][] answer = [[1, 2], [3, 4]];
+
+        Measurement.Materialize(answer, 0).ShouldBeSameAs(answer);   // no copy, no extra allocation
+        Measurement.Materialize("text", 0).ShouldBe("text");
+    }
 }

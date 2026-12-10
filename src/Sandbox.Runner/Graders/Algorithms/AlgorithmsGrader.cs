@@ -105,7 +105,7 @@ internal static class AlgorithmsGrader
         JsonElement expectedValue = referenceExpectations.TryGetValue(test.Name, out JsonElement computed)
             ? computed
             : test.Expected ?? throw new InvalidDataException($"Test '{test.Name}' has no expected value.");
-        JsonElement actual = JsonSerializer.SerializeToElement(measured.ReturnValue, method.Method.ReturnType, ResultJson);
+        JsonElement actual = Serialize(measured.ReturnValue, method);
 
         if (!ResultComparer.AreEqual(expectedValue, actual, mode))
         {
@@ -159,7 +159,7 @@ internal static class AlgorithmsGrader
             foreach (BundleTest test in needed)
             {
                 object? value = Measurement.Once(method, new ArgumentBinder(arguments[test.Name], method.ParameterTypes));
-                expectations[test.Name] = JsonSerializer.SerializeToElement(value, method.Method.ReturnType, ResultJson);
+                expectations[test.Name] = Serialize(value, method);
             }
         }
         catch (Exception exception) when (exception is not InvalidDataException and not OutOfMemoryException)
@@ -214,6 +214,10 @@ internal static class AlgorithmsGrader
         return new TestOutcome(test.Name, passed, measured.ElapsedMicros, measured.AllocatedBytes, message,
             JsonSerializer.SerializeToElement(details));
     }
+
+    /// <summary>By the value's runtime type: a materialised lazy result is a list, not the declared iterator type.</summary>
+    private static JsonElement Serialize(object? value, SolutionMethod method) =>
+        JsonSerializer.SerializeToElement(value, value?.GetType() ?? method.Method.ReturnType, ResultJson);
 
     private static SandboxRunResult CompileError(string? errors) => new(Verdicts.CompileError, errors, []);
 

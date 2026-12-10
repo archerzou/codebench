@@ -21,9 +21,15 @@ public sealed class SandboxOptions
 
     public long PidsLimit { get; init; } = 64;
 
+    /// <summary>Smallest CPU limit Linux enforces (1 ms of every 100 ms); anything below would mean "no limit".</summary>
+    public const double MinCpus = 0.01;
+
     public double Cpus { get; init; } = 1.0;
 
     public int TmpfsMb { get; init; } = 64;
+
+    /// <summary>Deadline for attaching to and starting a container — before the learner's own wall clock begins.</summary>
+    public int StartupTimeoutSeconds { get; init; } = 30;
 
     /// <summary>The image for a kind, or null when none is configured.</summary>
     public string? ImageFor(string graderKind) =>

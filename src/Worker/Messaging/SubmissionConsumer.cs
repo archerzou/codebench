@@ -15,6 +15,9 @@ namespace CodeBench.Worker.Messaging;
 /// <list type="bullet">
 /// <item>Infrastructure failure (daemon down, bundle not there yet): nak with a delay; on the last of
 /// <see cref="MaxDeliver"/> deliveries publish <c>InternalError</c> instead, so the submission is never left Pending.</item>
+/// <item>Publishing the result is retried with the same result and <c>Msg-Id</c> while the job's lease is kept alive; the
+/// job is acked only after JetStream accepted the result.</item>
+/// <item>No job is taken before every sandbox image is present (<see cref="SandboxImages"/>).</item>
 /// <item>A malformed job is terminated (no retry can fix it). A worker stopping mid-job doesn't ack: JetStream redelivers.</item>
 /// </list>
 /// </summary>
@@ -22,6 +25,7 @@ internal sealed class SubmissionConsumer(
     INatsJSContext jetStream,
     BundleCache bundles,
     SandboxRunner sandbox,
+    SandboxImages images,
     IDateTimeProvider clock,
     IOptions<SandboxOptions> options,
     ILogger<SubmissionConsumer> logger)
@@ -31,6 +35,10 @@ internal sealed class SubmissionConsumer(
 
     /// <summary>Longer than any sandbox run (timeout + start-up), so a healthy job is never redelivered mid-run.</summary>
     internal static readonly TimeSpan AckWait = TimeSpan.FromMinutes(2);
+
+    /// <summary>Waits between attempts to publish a computed result (lease kept alive with AckProgress meanwhile).</summary>
+    internal static readonly TimeSpan[] PublishRetryDelays =
+        [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -49,6 +57,16 @@ internal sealed class SubmissionConsumer(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // No job is taken before every sandbox image is on the daemon (a fresh daemon may still be pulling).
+        try
+        {
+            await images.WaitUntilReadyAsync(stoppingToken);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
         int maxParallel = Math.Max(1, options.Value.MaxParallel);
         using var slots = new SemaphoreSlim(maxParallel);
         var running = new List<Task>();
@@ -141,15 +159,63 @@ internal sealed class SubmissionConsumer(
 
         var completed = new GradeCompleted(
             job.SubmissionId, result.Verdict, result.CompilerOutput, result.Tests, new DateTimeOffset(clock.UtcNow, TimeSpan.Zero));
-        PubAckResponse ack = await jetStream.PublishAsync(
-            Subjects.Graded,
-            JsonSerializer.SerializeToUtf8Bytes(completed, WireJson),
-            opts: new NatsJSPubOpts { MsgId = $"graded-{job.SubmissionId}" },
-            cancellationToken: cancellationToken);
-        ack.EnsureSuccess();
+        try
+        {
+            await PublishAsync(completed, message, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;   // no ack: redelivered
+        }
+#pragma warning disable CA1031 // Publishing kept failing: retry the job if JetStream still will, else the sweep is the last resort.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            ulong delivered = message.Metadata?.NumDelivered ?? 1;
+            if (delivered < MaxDeliver)
+            {
+                logger.LogWarning(exception, "Result for {SubmissionId} could not be published; redelivering the job", job.SubmissionId);
+                await message.NakAsync(new AckOpts { NakDelay = RetryDelay(delivered) }, cancellationToken);
+            }
+            else
+            {
+                logger.LogError(exception,
+                    "Result for {SubmissionId} ({Verdict}) could not be published on the last delivery; the stale-submission sweep will fail it",
+                    job.SubmissionId, result.Verdict);
+            }
 
-        await message.AckAsync(cancellationToken: cancellationToken);
+            return;
+        }
+
+        await message.AckAsync(cancellationToken: cancellationToken);   // MQ-03: only after the result is accepted
         logger.LogInformation("Job {SubmissionId} graded: {Verdict}", job.SubmissionId, result.Verdict);
+    }
+
+    /// <summary>
+    /// Publishes the computed result, retrying the <b>same</b> message (same <c>Msg-Id</c>, so a retry after a lost ack is a
+    /// no-op) while telling JetStream the job is still in progress, so its lease doesn't expire and hand it to another worker.
+    /// </summary>
+    private async Task PublishAsync(GradeCompleted completed, INatsJSMsg<byte[]> message, CancellationToken cancellationToken)
+    {
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(completed, WireJson);
+        var opts = new NatsJSPubOpts { MsgId = $"graded-{completed.SubmissionId}" };
+
+        for (int attempt = 0; attempt <= PublishRetryDelays.Length; attempt++)
+        {
+            try
+            {
+                PubAckResponse ack = await jetStream.PublishAsync(Subjects.Graded, payload, opts: opts, cancellationToken: cancellationToken);
+                ack.EnsureSuccess();
+                return;
+            }
+            catch (Exception exception) when (attempt < PublishRetryDelays.Length && exception is not OperationCanceledException)
+            {
+                logger.LogWarning(exception, "Publishing the result for {SubmissionId} failed (attempt {Attempt}); retrying",
+                    completed.SubmissionId, attempt + 1);
+                await message.AckProgressAsync(cancellationToken: cancellationToken);
+                await Task.Delay(PublishRetryDelays[attempt], cancellationToken);
+            }
+        }
     }
 
     private static GradeRequested? Deserialize(byte[]? data)

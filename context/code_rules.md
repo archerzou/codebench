@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.10 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.11 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -551,6 +551,10 @@ Process → persist / publish → **then** ack. A redelivered message must be ha
 and return). Poison messages stop at `MaxDeliver` and are logged with the submission id. Malformed messages are
 terminated, not retried. Treat the worker's output as untrusted: `IsHidden` always comes from our own test cases
 (`Messaging/GradeResultRecorder`).
+Worker (`SubmissionConsumer`): a computed result is published with retries of the **same** payload and `Msg-Id`
+(1/2/4/8 s) while `AckProgress` keeps the job's lease alive; the job is acked only after JetStream accepted the result,
+otherwise it is nak'd (or, on the last delivery, left to the stale-submission sweep). No job is consumed before every
+sandbox image is present (`SandboxImages` gate, set by `ImagePuller` after a pull **and** a successful inspect).
 
 ---
 
@@ -594,6 +598,8 @@ API → worker → result.
 `NetworkMode = "none"` (+ `NetworkDisabled`), `ReadonlyRootfs = true`, size-capped `noexec,nosuid` `/tmp`
 tmpfs, `CapDrop = ["ALL"]`, `SecurityOpt = ["no-new-privileges"]`, `User = "10001:10001"`, `PidsLimit`,
 `Memory == MemorySwap`, `NanoCPUs`, `Runtime` from config (`runsc` where available). Guide 03.
+`NanoCPUs` is never 0 (Docker reads 0 as *unlimited*): `Cpus` is validated `0.01..16` at start-up and
+`CreateParameters` refuses anything under 0.01 CPU.
 **Check:** `check-rules.ps1` SB-01 (activates when `SandboxRunner.cs` exists).
 
 ---
@@ -601,7 +607,8 @@ tmpfs, `CapDrop = ["ALL"]`, `SecurityOpt = ["no-new-privileges"]`, `User = "1000
 ### SB-02 🔴 The host Docker socket is never used
 
 The worker talks to `tcp://sandbox-daemon:2375` on the internal `exec` network. `/var/run/docker.sock` is
-mounted only into Traefik (read-only, labels). ADR 0002.
+mounted only into Traefik (read-only, labels). ADR 0002. `DOCKER_HOST` must be an absolute `tcp://` URI —
+`unix://` / `npipe://` (a local socket) is rejected at start-up (`SandboxExtensions.SandboxDaemonEndpoint`).
 
 ---
 
@@ -611,6 +618,8 @@ mounted only into Traefik (read-only, labels). ADR 0002.
 in `finally`. A janitor removes `codebench.submission`-labelled containers older than 5 minutes.
 An OOM kill (`State.OOMKilled`) is `BudgetExceeded` (the learner's memory, not our failure). The worker builds its
 `DockerClient` only from an explicit `DOCKER_HOST` and fails start-up without it — never a default socket (SB-02).
+Every Docker call is time-boxed: attach + start by `StartupTimeoutSeconds` (a hang is an infrastructure failure →
+retry), kill and remove by 30 s each; a failing kill is logged and the verdict stays `Timeout`.
 
 ---
 
@@ -1362,6 +1371,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.8 | 2026-12-08 | PR #38 review: DM-07 extends `xmin` tokens to rows concurrent consumers write (`Submission`, `UserProblemProgress`); MQ-04 per-row backoff so failing rows can't starve the claim; SC-01 also catches JSON `"Password"` properties and `$`-prefixed literals (only whole `${VAR}`/`<…>` placeholders exempt) |
 | 1.9 | 2026-12-10 | 2.7 runner: MQ-06 — the bundle carries the reference only for `$ref` tests; SB-04 protocol details (`RunnerProtocol`); SB-05 reference unloaded before user code, deterministic generators; AR-06 check matches `ProjectReference` only |
 | 1.10 | 2026-12-10 | 2.9 worker: SB-03 — OOM kill is BudgetExceeded; `DOCKER_HOST` required, no default socket |
+| 1.11 | 2026-12-10 | PR #42 review: SB-01 CPU floor (`NanoCPUs` never 0); SB-02 `DOCKER_HOST` tcp-only; SB-03 time-boxed attach/start/kill/remove; MQ-03 worker publish retry with AckProgress + image-readiness gate |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

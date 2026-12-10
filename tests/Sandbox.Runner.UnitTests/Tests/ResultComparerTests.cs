@@ -79,4 +79,27 @@ public sealed class ResultComparerTests
     {
         ResultComparer.TryParseMode(mode, out _).ShouldBe(valid);
     }
+
+    [Theory]
+    [InlineData("[[1.0,2.0]]", "[[1,2]]", "unorderedNested", true)]          // authored 1.0 vs int result 1
+    [InlineData("[1.50, 2e0]", "[2, 1.5]", "unordered", true)]
+    [InlineData("""[{"a":1,"b":2}]""", """[{"b":2,"a":1}]""", "unordered", true)]   // property order
+    [InlineData("[[1.0,2.0]]", "[[2,1]]", "unorderedNested", false)]        // inner order still matters
+    [InlineData("[1, 1.0, 2]", "[1, 2, 2]", "unordered", false)]            // counts still matter
+    public void Unordered_Should_CompareByValueNotSpelling_When_NumbersOrKeysAreWrittenDifferently(
+        string expected, string actual, string mode, bool equal)
+    {
+        Equal(expected, actual, mode).ShouldBe(equal);
+        if (mode == "unorderedNested" && equal)
+        {
+            Equal(expected, actual, "exact").ShouldBeTrue();   // consistent with exact
+        }
+    }
+
+    [Fact]
+    public void Canonical_Should_GiveEqualKeys_When_ValuesAreEqual()
+    {
+        ResultComparer.Canonical(J("[1.0, {\"b\": 2e0, \"a\": \"x\"}]"))
+            .ShouldBe(ResultComparer.Canonical(J("[1, {\"a\": \"x\", \"b\": 2}]")));
+    }
 }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using CodeBench.Contracts;
 using CodeBench.Worker.Common;
 using CodeBench.Worker.Messaging;
+using CodeBench.Worker.Sandbox;
 using Docker.DotNet;
 using Microsoft.Extensions.Logging.Abstractions;
 using NATS.Client.Core;
@@ -51,6 +52,13 @@ public sealed class SubmissionConsumerTests : IAsyncLifetime
         _docker.Dispose();
     }
 
+    private static SandboxImages ReadyImages()
+    {
+        var images = new SandboxImages();
+        images.MarkReady();   // EnsureImageAsync verified it in InitializeAsync
+        return images;
+    }
+
     [Fact]
     public async Task SubmissionConsumer_Should_GradeAJobAndPublishTheResult_When_AJobArrives()
     {
@@ -58,6 +66,7 @@ public sealed class SubmissionConsumerTests : IAsyncLifetime
             _jetStream,
             new BundleCache(_client.CreateObjectStoreContext()),
             SandboxEnvironment.Runner(_docker),
+            ReadyImages(),
             new DateTimeProvider(),
             Microsoft.Extensions.Options.Options.Create(SandboxEnvironment.Options()),
             NullLogger<SubmissionConsumer>.Instance);

@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging.Abstractions;
+using Docker.DotNet;
 using CodeBench.Contracts;
 using CodeBench.Worker.Sandbox;
 using Docker.DotNet.Models;
@@ -67,5 +70,82 @@ public sealed class SandboxRunnerTests
         var options = new SandboxOptions { Images = new() { ["algorithms"] = " img:1 ", ["database"] = "" } };
 
         options.ImageFor(kind).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void CreateParameters_Should_RefuseAZeroCpuQuota_When_CpusIsTooSmall()
+    {
+        // 0.0000000005 CPUs would become NanoCPUs = 0, which Docker treats as "no limit".
+        Should.Throw<ArgumentOutOfRangeException>(() => Parameters(new SandboxOptions { Cpus = 0.0000000005 }));
+        Parameters(new SandboxOptions { Cpus = SandboxOptions.MinCpus }).HostConfig!.NanoCPUs.ShouldBe(10_000_000);
+    }
+
+    /// <summary>A stream with no output that only ends when cancelled — a program that never finishes.</summary>
+    private sealed class SilentStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => 0;
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
+    private static (SandboxRunner Runner, IContainerOperations Containers) MockedRunner(SandboxOptions? options = null)
+    {
+        IDockerClient docker = Substitute.For<IDockerClient>();
+        IContainerOperations containers = Substitute.For<IContainerOperations>();
+        docker.Containers.Returns(containers);
+        containers.CreateContainerAsync(Arg.Any<CreateContainerParameters>(), Arg.Any<CancellationToken>())
+            .Returns(new CreateContainerResponse { ID = "c1" });
+        SandboxOptions settings = options ?? new SandboxOptions { Images = new() { ["algorithms"] = "img" } };
+        return (new SandboxRunner(docker, Options.Create(settings), NullLogger<SandboxRunner>.Instance), containers);
+    }
+
+    private static ProblemBundle Bundle() =>
+        new("sum-of-evens", 1, "algorithms", "public long SumOfEvens(int[] nums)", new BundleLimits(1, 256), [], null, null, null, null, null);
+
+    [Fact]
+    public async Task RunAsync_Should_KeepTheTimeoutVerdict_When_KillingTheContainerFails()
+    {
+        (SandboxRunner runner, IContainerOperations containers) = MockedRunner();
+        containers.AttachContainerAsync("c1", Arg.Any<ContainerAttachParameters>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new MultiplexedStream(new SilentStream(), false));
+        containers.KillContainerAsync("c1", Arg.Any<ContainerKillParameters>(), Arg.Any<CancellationToken>())
+            .Returns<Task>(_ => throw new HttpRequestException("daemon connection reset"));   // a transport error, not a DockerApiException
+
+        SandboxRunResult result = await runner.RunAsync(Job with { TimeoutSeconds = 1 }, Bundle(), CancellationToken.None);
+
+        result.Verdict.ShouldBe(Verdicts.Timeout);
+        await containers.Received(1).RemoveContainerAsync("c1", Arg.Is<ContainerRemoveParameters>(p => p.Force == true), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task RunAsync_Should_GiveUpOnAHungAttachAndStillRemove_When_TheStartupDeadlinePasses()
+    {
+        (SandboxRunner runner, IContainerOperations containers) = MockedRunner(
+            new SandboxOptions { Images = new() { ["algorithms"] = "img" }, StartupTimeoutSeconds = 1 });
+        containers.AttachContainerAsync("c1", Arg.Any<ContainerAttachParameters>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await Task.Delay(Timeout.Infinite, call.ArgAt<CancellationToken>(2));   // the daemon never answers
+                return new MultiplexedStream(new SilentStream(), false);
+            });
+
+        await Should.ThrowAsync<TimeoutException>(() => runner.RunAsync(Job, Bundle(), CancellationToken.None));
+
+        await containers.Received(1).RemoveContainerAsync("c1", Arg.Any<ContainerRemoveParameters>(), Arg.Any<CancellationToken>());
+        await containers.DidNotReceiveWithAnyArgs().StartContainerAsync(default!, default!, default);
     }
 }

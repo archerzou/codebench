@@ -165,4 +165,34 @@ public sealed class AlgorithmsGraderTests
         AlgorithmsGrader.Grade(new SandboxRunRequest(withoutReference, RepositoryBundles.ReferenceOf("sum-of-evens"), IncludeHidden: false))
             .Verdict.ShouldBe(Verdicts.Accepted);
     }
+
+    [Fact]
+    public void Grade_Should_ChargeDeferredWorkToTheBudget_When_TheSolutionYields()
+    {
+        // CodeRabbit's case: a correct iterator that sleeps 200 ms per window used to pass the 60 ms "50k windows" budget.
+        const string SlowIterator = """
+            public class Solution
+            {
+                public IEnumerable<int[]> Merge(int[][] windows)
+                {
+                    if (windows.Length == 0) yield break;
+                    Array.Sort(windows, (a, b) => a[0].CompareTo(b[0]));
+                    var last = windows[0];
+                    foreach (var w in windows.AsSpan(1).ToArray())
+                    {
+                        if (w[0] <= last[1]) { last[1] = Math.Max(last[1], w[1]); continue; }
+                        System.Threading.Thread.Sleep(200);
+                        yield return last;
+                        last = w;
+                    }
+                    yield return last;
+                }
+            }
+            """;
+
+        SandboxRunResult result = Grade("merge-intervals", SlowIterator, includeHidden: false);   // visible tests: 1-2 windows each
+
+        result.Verdict.ShouldBe(Verdicts.Accepted);   // correct answers, materialised and compared
+        result.Tests.Single(t => t.Name == "Overlap").ElapsedMicros.ShouldBeGreaterThanOrEqualTo(190_000);   // the sleep is timed
+    }
 }

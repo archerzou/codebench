@@ -25,6 +25,7 @@ public sealed class SubmissionConsumerTests
 
     private readonly INatsJSContext _jetStream = Substitute.For<INatsJSContext>();
     private readonly INatsObjContext _objects = Substitute.For<INatsObjContext>();
+    private readonly SandboxImages _images = new();
 
     public SubmissionConsumerTests()
     {
@@ -42,7 +43,7 @@ public sealed class SubmissionConsumerTests
     {
         IOptions<SandboxOptions> options = Options.Create(new SandboxOptions());
         var runner = new SandboxRunner(Substitute.For<IDockerClient>(), options, NullLogger<SandboxRunner>.Instance);
-        return new SubmissionConsumer(_jetStream, new BundleCache(_objects), runner, new DateTimeProvider(), options,
+        return new SubmissionConsumer(_jetStream, new BundleCache(_objects), runner, _images, new DateTimeProvider(), options,
             NullLogger<SubmissionConsumer>.Instance);
     }
 
@@ -121,5 +122,52 @@ public sealed class SubmissionConsumerTests
     public void RetryDelay_Should_GrowWithDeliveries_When_Retrying(ulong delivered, int seconds)
     {
         SubmissionConsumer.RetryDelay(delivered).ShouldBe(TimeSpan.FromSeconds(seconds));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_Should_TakeNoJobs_When_SandboxImagesAreNotReadyYet()
+    {
+        using SubmissionConsumer consumer = Consumer();
+        await consumer.StartAsync(CancellationToken.None);
+        try
+        {
+            await Task.Delay(300);
+            await _jetStream.DidNotReceiveWithAnyArgs().CreateOrUpdateConsumerAsync(default!, default!, default);
+
+            _images.MarkReady();
+
+            for (int i = 0; i < 30 && _jetStream.ReceivedCalls().All(c => c.GetMethodInfo().Name != nameof(INatsJSContext.CreateOrUpdateConsumerAsync)); i++)
+            {
+                await Task.Delay(100);
+            }
+
+            await _jetStream.ReceivedWithAnyArgs().CreateOrUpdateConsumerAsync(default!, default!, default);
+        }
+        finally
+        {
+            await consumer.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task HandleAsync_Should_RetryPublishingTheSameResultAndAckOnce_When_PublishingFailsTransiently()
+    {
+#pragma warning disable CA2012 // NSubstitute setup: the ValueTask is configured, not consumed
+        _jetStream.PublishAsync(Arg.Any<string>(), Arg.Any<byte[]>(), Arg.Any<INatsSerialize<byte[]>?>(), Arg.Any<NatsJSPubOpts?>(),
+                Arg.Any<NatsHeaders?>(), Arg.Any<CancellationToken>())
+            .Returns(
+                _ => throw new NatsException("no responders"),
+                _ => throw new NatsException("no responders"),
+                _ => new ValueTask<PubAckResponse>(new PubAckResponse { Stream = Streams.Results, Seq = 7 }));
+#pragma warning restore CA2012
+        INatsJSMsg<byte[]> message = Message(JsonSerializer.SerializeToUtf8Bytes(Job, WireJson), delivered: SubmissionConsumer.MaxDeliver);
+        using SubmissionConsumer consumer = Consumer();
+
+        await consumer.HandleAsync(message, CancellationToken.None);
+
+        await _jetStream.ReceivedWithAnyArgs(3).PublishAsync<byte[]>(default!, default!);
+        await message.Received(2).AckProgressAsync(Arg.Any<AckOpts?>(), Arg.Any<CancellationToken>());   // lease kept alive
+        await message.Received(1).AckAsync(Arg.Any<AckOpts?>(), Arg.Any<CancellationToken>());
+        await message.DidNotReceiveWithAnyArgs().NakAsync();
     }
 }

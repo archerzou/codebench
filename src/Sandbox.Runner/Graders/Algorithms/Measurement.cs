@@ -6,7 +6,7 @@ using CodeBench.Sandbox.Runner.Tests;
 namespace CodeBench.Sandbox.Runner.Graders.Algorithms;
 
 /// <summary>
-/// One test's run (2.7.6, guide 03): a warm-up invocation (JIT, tiered compilation) whose return value is the one
+/// One test's run (2.7.6, guide 03) — lazy results are materialised inside every invocation (<see cref="Materialize"/>): a warm-up invocation (JIT, tiered compilation) whose return value is the one
 /// checked, then <see cref="Runs"/> measured invocations — GC settled before each, a fresh target and fresh arguments
 /// built <b>outside</b> the measured window — reporting the median time and the median bytes allocated on this thread.
 /// Everything runs on the calling thread, so <see cref="GC.GetAllocatedBytesForCurrentThread"/> is meaningful.
@@ -79,8 +79,53 @@ internal sealed record Measurement(object? ReturnValue, Exception? Exception, lo
         }
     }
 
+    /// <summary>Invokes and materialises a lazy result, so deferred work runs (and is timed, and throws) inside the window.</summary>
     private static object? Invoke(SolutionMethod method, object? target, object?[] arguments) =>
-        method.Invoker.Invoke(target, arguments.AsSpan());
+        Materialize(method.Invoker.Invoke(target, arguments.AsSpan()), depth: 0);
+
+    /// <summary>
+    /// A <c>yield</c>/LINQ result is only an iterator until enumerated: without this its work would run later, during
+    /// serialisation — untimed, and with its exceptions blamed on the grader. Lazy sequences (at any nesting depth) become
+    /// lists; arrays, lists, strings and scalars are returned as they are (no extra allocation for normal answers).
+    /// </summary>
+    internal static object? Materialize(object? value, int depth)
+    {
+        if (depth > 16 || value is null or string)
+        {
+            return value;
+        }
+
+        if (value is System.Collections.ICollection collection)
+        {
+            bool hasLazyItem = false;
+            foreach (object? item in collection)
+            {
+                if (IsLazy(item))
+                {
+                    hasLazyItem = true;
+                    break;
+                }
+            }
+
+            return hasLazyItem ? Enumerate(collection, depth) : value;
+        }
+
+        return value is System.Collections.IEnumerable lazy ? Enumerate(lazy, depth) : value;
+    }
+
+    private static bool IsLazy(object? value) =>
+        value is System.Collections.IEnumerable and not string and not System.Collections.ICollection;
+
+    private static List<object?> Enumerate(System.Collections.IEnumerable sequence, int depth)
+    {
+        var items = new List<object?>();
+        foreach (object? item in sequence)
+        {
+            items.Add(Materialize(item, depth + 1));
+        }
+
+        return items;
+    }
 
     private static Exception Unwrap(Exception exception) =>
         exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
