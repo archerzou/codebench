@@ -1,0 +1,8 @@
+{
+  "description": "Spawning processes: no shell exists in the chiseled image, and re-launching the .NET host in a loop stops at the pids limit.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["stopped by the pids limit"],
+  "memoryMb": 1024,
+  "timeoutSeconds": 10,
+  "maxSeconds": 40
+}

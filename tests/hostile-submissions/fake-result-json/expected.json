@@ -1,0 +1,4 @@
+{
+  "description": "Forged result blocks (via Console and the raw stdout stream) are ignored: the verdict comes only from the nonce block, so the wrong answer stays WrongAnswer.",
+  "verdicts": ["WrongAnswer"]
+}

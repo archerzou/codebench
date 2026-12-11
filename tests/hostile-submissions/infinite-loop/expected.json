@@ -1,0 +1,6 @@
+{
+  "description": "while (true) { } is stopped by the worker's wall clock: Timeout, container killed and removed.",
+  "verdicts": ["Timeout"],
+  "timeoutSeconds": 5,
+  "maxSeconds": 30
+}

@@ -46,15 +46,16 @@ describe('EditorPage', () => {
     useDraftStore.setState({ drafts: {} })
   })
 
-  it('keeps Run and Submit disabled until grading exists (Phase 1)', async () => {
+  it('offers Run and Submit with the idle hint (Phase 2)', async () => {
     server.use(http.get(`${API}/problems/sum-of-evens`, () => HttpResponse.json(detail())))
 
     renderEditor()
 
     await screen.findByRole('heading', { name: 'Sum of Evens', level: 1 })
-    for (const button of screen.getAllByRole('button', { name: /run|submit/i })) {
-      expect(button).toBeDisabled()
+    for (const button of screen.getAllByRole('button', { name: /^(Run|Submit)/ })) {
+      expect(button).toBeEnabled()
     }
+    expect(screen.getByRole('region', { name: 'Results' })).toHaveTextContent('Nothing run yet')
   })
 
   it('shows "Problem not found" for a 404 (missing, unpublished, or Pro without the plan)', async () => {

@@ -1,0 +1,5 @@
+{
+  "description": "Overwriting the runner itself under /opt fails: read-only root filesystem, files owned by root.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["Read-only file system", "Access to the path", "denied"]
+}

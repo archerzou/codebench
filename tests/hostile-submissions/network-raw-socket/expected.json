@@ -1,0 +1,5 @@
+{
+  "description": "A raw TCP connect to a public IP (no DNS needed) fails: the container has no route out.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["SocketException"]
+}

@@ -208,6 +208,36 @@ else { Skip 'SB-01' 'Sandbox containers fully hardened' 'no SandboxRunner yet' }
 
 Report 'SB-02' 'Host Docker socket never used by Worker' (Find (Get-SourceFiles $worker '*.*') 'docker\.sock')
 
+# SB-06: the hostile suite can't silently shrink — the required cases exist and every case is well-formed.
+# (Running it needs Docker: scripts/test-sandbox.sh, or plain `dotnet test` via Worker.IntegrationTests.)
+$hostile = Join-Path $root 'tests\hostile-submissions'
+if (Test-Path $hostile) {
+    $sb06 = @()
+    $required = @('correct-solution', 'network-http-client', 'network-raw-socket', 'infinite-loop', 'allocate-2gb',
+        'thread-bomb', 'process-spawning', 'write-etc', 'write-opt', 'exec-from-tmp', 'fake-result-json')
+    foreach ($name in $required) {
+        if (-not (Test-Path (Join-Path $hostile $name))) { $sb06 += "tests/hostile-submissions/$name  missing (required case)" }
+    }
+    foreach ($dir in (Get-ChildItem $hostile -Directory)) {
+        $expectedFile = Join-Path $dir.FullName 'expected.json'
+        if (-not (Test-Path (Join-Path $dir.FullName 'Solution.cs'))) { $sb06 += "tests/hostile-submissions/$($dir.Name)  no Solution.cs" }
+        if (-not (Test-Path $expectedFile)) { $sb06 += "tests/hostile-submissions/$($dir.Name)  no expected.json"; continue }
+        try {
+            $expected = Get-Content $expectedFile -Raw | ConvertFrom-Json
+            if (-not $expected.verdicts -or @($expected.verdicts).Count -eq 0) { $sb06 += "tests/hostile-submissions/$($dir.Name)/expected.json  no verdicts" }
+            elseif ($dir.Name -ne 'correct-solution' -and @($expected.verdicts) -contains 'Accepted') { $sb06 += "tests/hostile-submissions/$($dir.Name)/expected.json  a hostile case may never expect Accepted" }
+        }
+        catch { $sb06 += "tests/hostile-submissions/$($dir.Name)/expected.json  invalid JSON" }
+    }
+    if (-not (Test-Path (Join-Path $root 'scripts\test-sandbox.sh'))) { $sb06 += 'scripts/test-sandbox.sh  missing' }
+    Report 'SB-06' 'Hostile suite complete and well-formed' $sb06
+}
+elseif ($sandboxRunner) {
+    # Sandboxes exist, so the suite must too: a missing folder is a violation, not a skip.
+    Report 'SB-06' 'Hostile suite complete and well-formed' @('tests/hostile-submissions  missing (SandboxRunner exists, so the suite is required)')
+}
+else { Skip 'SB-06' 'Hostile suite complete and well-formed' 'no SandboxRunner yet' }
+
 $webSrc = Join-Path $root 'apps\web\src'
 $marketingDir = Join-Path $root 'apps\marketing'
 $rawPalette = '\b(bg|text|border|ring|fill|stroke|from|to|via)-(white|black|(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b'

@@ -1,10 +1,11 @@
 import type { LucideIcon } from 'lucide-react'
 import { Braces, CircleCheck, CircleX, Info, LoaderCircle, Timer, TriangleAlert } from 'lucide-react'
 import { Badge } from '@/components/Badge'
+import type { SubmissionStatus, Verdict } from '@/lib/domain'
 import { cn } from '@/lib/utils'
 
-export type Verdict = 'Accepted' | 'WrongAnswer' | 'CompileError' | 'Timeout' | 'BudgetExceeded' | 'InternalError'
-export type PendingStatus = 'Pending' | 'Running'
+/** The two in-flight statuses (the API's `pending` / `running`). */
+export type PendingStatus = Extract<SubmissionStatus, 'pending' | 'running'>
 
 type VerdictBadgeProps = ({ verdict: Verdict; status?: never } | { status: PendingStatus; verdict?: never }) & {
   className?: string
@@ -12,16 +13,17 @@ type VerdictBadgeProps = ({ verdict: Verdict; status?: never } | { status: Pendi
 
 type Look = { label: string; icon: LucideIcon; tone: 'pass' | 'fail' | 'warn' | 'neutral' }
 
+/** Keyed by the API enum (camelCase on the wire, docs/api-contract.md). */
 const verdicts: Record<Verdict, Look> = {
-  Accepted: { label: 'Accepted', icon: CircleCheck, tone: 'pass' },
-  WrongAnswer: { label: 'Wrong answer', icon: CircleX, tone: 'fail' },
-  CompileError: { label: 'Compile error', icon: Braces, tone: 'fail' },
-  Timeout: { label: 'Timeout', icon: Timer, tone: 'warn' },
-  BudgetExceeded: { label: 'Budget exceeded', icon: TriangleAlert, tone: 'warn' },
-  InternalError: { label: 'Internal error', icon: Info, tone: 'neutral' },
+  accepted: { label: 'Accepted', icon: CircleCheck, tone: 'pass' },
+  wrongAnswer: { label: 'Wrong answer', icon: CircleX, tone: 'fail' },
+  compileError: { label: 'Compile error', icon: Braces, tone: 'fail' },
+  timeout: { label: 'Timeout', icon: Timer, tone: 'warn' },
+  budgetExceeded: { label: 'Budget exceeded', icon: TriangleAlert, tone: 'warn' },
+  internalError: { label: 'Internal error', icon: Info, tone: 'neutral' },
 }
 
-const pending: Record<PendingStatus, string> = { Pending: 'Queued', Running: 'Running' }
+const pending: Record<PendingStatus, string> = { pending: 'Queued', running: 'Running' }
 
 /** Icon + word for every verdict — colour is never the only signal (FE-10). */
 export function VerdictBadge(props: VerdictBadgeProps) {

@@ -1,0 +1,6 @@
+{
+  "description": "Allocating ~2 GB under a 256 MB limit is BudgetExceeded (cgroup OOM kill or the managed heap limit, whichever fires first).",
+  "verdicts": ["BudgetExceeded"],
+  "memoryMb": 256,
+  "messageContainsAny": ["memory limit"]
+}

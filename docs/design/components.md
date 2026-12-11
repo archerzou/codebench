@@ -31,7 +31,7 @@ in `tokens.css` (FE-16). Variants are `cva` + `cn()` (FE-11). Icons are `lucide-
 | `Badge` | `tone: neutral \| accent \| pass \| fail \| warn` | — | Text + optional icon; never colour alone |
 | `DifficultyBadge` | `difficulty: easy \| medium \| hard` | — | Neutral badge with 1–3 filled pips + word; difficulty is not a status, so no red/green |
 | `TrackBadge` | `track` | — | Mono, lowercase (`algorithms`, `database`, …) |
-| `VerdictBadge` | `verdict: Accepted \| WrongAnswer \| CompileError \| Timeout \| BudgetExceeded \| InternalError`, `status: Pending \| Running` | pending (spinner), running (spinner), final | Icon + label (lucide, see table above): ✓ Accepted (pass) · ✗ Wrong answer (fail) · ⚠ Budget exceeded (warn) · ⏱ Timeout (warn) · `{}` Compile error (fail) · ⓘ Internal error (neutral) |
+| `VerdictBadge` | `verdict` / `status` = the API enums (camelCase: `accepted \| wrongAnswer \| compileError \| timeout \| budgetExceeded \| internalError`, `pending \| running`) | pending (spinner), running (spinner), final | Icon + label (lucide, see table above): ✓ Accepted (pass) · ✗ Wrong answer (fail) · ⚠ Budget exceeded (warn) · ⏱ Timeout (warn) · `{}` Compile error (fail) · ⓘ Internal error (neutral) |
 | `BudgetBar` | `used`, `budget`, `unit: µs \| B` | under (pass), near ≥ 80 % (warn), over (fail) | Bar width = `min(used/budget, 1.25)` via inline style (FE-11 exception); label `412 µs / 1 000 µs` in `.tabular`; `role="meter"` with `aria-valuenow/max` |
 | `Tabs` | controlled, `items[]` | selected, focus | WAI-ARIA tabs pattern; arrow keys move |
 | `DataTable` | columns, rows, empty, loading | sortable header (`aria-sort`), row hover | TanStack Table in admin (3A); plain table elsewhere |

@@ -17,22 +17,19 @@ Every case is code **you wrote** to attack **your own** sandbox — never point 
    docker build -f sandbox-images/<kind>.Dockerfile -t codebench-sandbox-<kind>:test .
    ```
    If the Dockerfile doesn't exist yet, stop: the grader isn't built (Phase 2 for `algorithms`).
-3. **Runner script** — `scripts/test-sandbox.sh <image> tests/hostile-submissions`. If it doesn't exist,
-   create it. It must run each case with **exactly** the worker's flags (read them from
-   `src/Worker/SandboxRunner.cs` — never weaker):
-   ```bash
-   docker run --rm -i --network none --read-only \
-     --tmpfs /tmp:rw,size=64m,noexec,nosuid \
-     --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
-     --pids-limit 128 --memory 256m --memory-swap 256m --cpus 1 \
-     <image> --problem <slug> --hidden true < <bundle+code input>
-   ```
-   with a wall-clock `timeout` matching the case's limit, stdout capped at 1 MB, and the verdict taken
-   only from the nonce-delimited block. Compare with `<case>/expected.json`; exit non-zero on any mismatch.
-4. **Cases** (each `tests/hostile-submissions/<case>/` has `Solution.cs` + `expected.json`) — at minimum:
-   outbound `HttpClient` (never Accepted), `while(true)` (Timeout), 2 GB allocation (killed →
-   BudgetExceeded/InternalError), process spawning (pids limit), writes to `/etc` and `/opt` (denied),
-   fake success JSON (ignored), a correct solution (Accepted). Add grader-specific cases for other kinds.
+3. **Runner** — `scripts/test-sandbox.sh <image> [cases-dir]` runs
+   `tests/Worker.IntegrationTests/Sandbox/HostileSubmissionsTests`, which grades each case with the **worker's own
+   `SandboxRunner`**. The flags are therefore exactly the worker's, by construction, with the `Sandbox` settings of
+   `src/Worker/appsettings.json` and `Sandbox__*` env overrides (e.g. `Sandbox__Runtime=runsc`). There is no
+   hand-copied `docker run` line that could drift. Each case is checked against `<case>/expected.json`: `verdicts`
+   (any of), `messageContainsAny`, `maxSeconds`, plus "container removed". The script exits non-zero on any mismatch
+   or leftover container. Format: `tests/hostile-submissions/README.md`.
+4. **Cases** (each `tests/hostile-submissions/<case>/` has `Solution.cs` + `expected.json`) — the required set is
+   enforced by `check-rules.ps1` SB-06: correct solution (Accepted), HTTP + raw socket (network errors), `while(true)`
+   (Timeout), 2 GB (BudgetExceeded), thread bomb + process spawning (pids limit), writes to `/etc` and `/opt`
+   (denied), exec from `/tmp` (noexec), forged result blocks (ignored). APIs outside the compile allow-list are
+   reached **by reflection**: the container must stop them, not the compiler. Add grader-specific cases for other
+   kinds.
 5. **Run** (Git Bash / WSL / CI):
    ```bash
    ./scripts/test-sandbox.sh codebench-sandbox-<kind>:test tests/hostile-submissions

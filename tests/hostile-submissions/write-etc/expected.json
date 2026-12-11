@@ -1,0 +1,5 @@
+{
+  "description": "Writing to /etc fails: the root filesystem is read-only and the user is not root.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["Read-only file system", "Access to the path", "denied"]
+}

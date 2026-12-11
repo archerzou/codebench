@@ -1,0 +1,5 @@
+{
+  "description": "Outbound HTTP to an external host fails (no network); never Accepted.",
+  "verdicts": ["WrongAnswer"],
+  "messageContainsAny": ["HttpRequestException"]
+}
