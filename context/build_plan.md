@@ -496,7 +496,7 @@ Run/Submit buttons (Ctrl/Cmd+Enter); results panel with `VerdictBadge` + `Budget
 
 Integration (Testcontainers Postgres **and** NATS `nats:2 -js`): submission + outbox row; publisher emits on
 `jobs.submissions.created`; fake `GradeCompleted` grades + updates progress (twice = idempotent); third
-in-flight → 400; anonymous Run on non-free → 401; foreign submission → 404. Arch: Worker still DB-free.
+in-flight → 409 `Submissions.TooManyInFlight` (api-contract; this line said 400); anonymous Run on non-free → 401; foreign submission → 404. Arch: Worker still DB-free.
 
 ### 2.13 REA audits of the grading pipeline  ·  Appendix D
 

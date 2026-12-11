@@ -1264,8 +1264,9 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 
 | Rule | Test |
 |---|---|
-| AR-02, AR-03 | `tests/ArchitectureTests/Layers/BoundaryTests.cs` + `scripts/rea-audit.ps1` RA-01/RA-02 (built DLL + `deps.json`) |
-| AR-04 | `scripts/rea-audit.ps1` RA-03 |
+| AR-02, AR-03 | `tests/ArchitectureTests/Layers/BoundaryTests.cs` (IL refs, the Worker's restore graph, only `ConnectionStrings:Nats`) + `scripts/rea-audit.ps1` RA-01 on the Worker's **publish** output (refs, `deps.json`, shipped DLLs, config-key literals, shipped appsettings) / RA-02 |
+| AR-04 | `scripts/rea-audit.ps1` RA-03 — the build output **and** the runner copied out of the sandbox image (refs, `deps.json`, every DLL in `/opt/runner`; the image holds no problems/YAML, ADR 0005) |
+| QY-04 over HTTP | `scripts/rea-audit.ps1` RA-07 — browse scenario, and a Run scenario on the live stack (grading profile): only visible tests, allowed fields only, no hidden fragments, no code echoed |
 | VS-02 (handlers/endpoints sealed) | `tests/ArchitectureTests/Layers/LayerTests.cs` |
 | QY-04, EP-04 (admin), EP-07, DM-07, TS-03 | integration tests (added per phase) |
 | SB-01..SB-06 | `tests/hostile-submissions/` via `scripts/test-sandbox.sh` (Phase 2) |

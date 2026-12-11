@@ -136,7 +136,8 @@ services:
       Sandbox__Runtime: ${SANDBOX_RUNTIME:-runc}
       Sandbox__MaxParallel: ${SANDBOX_MAX_PARALLEL:-4}
       Sandbox__Images__algorithms: ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${TAG:-latest}
-      Sandbox__Images__database: ghcr.io/${GHCR_OWNER}/codebench-sandbox-database:${TAG:-latest}
+      # Only graders that exist: the worker takes no job until every configured image is present (SandboxImages), so a
+      # not-yet-built image (database grader = Phase 5) would stop all grading. Add Sandbox__Images__database with 5.x.
       Sandbox__Registry__Username: ${GHCR_USERNAME}
       Sandbox__Registry__Password: ${GHCR_READ_TOKEN}
       # deliberately NO database, Clerk or payment values
@@ -152,6 +153,9 @@ services:
     # TCP for the worker (exec network); the in-container Unix socket lets operators run
     # `docker compose exec sandbox-daemon docker load|images|run …` (build plan 2.8). Neither is the host's socket.
     command: ["--host=tcp://0.0.0.0:2375", "--host=unix:///var/run/docker.sock"]
+    # Runtime state (docker.pid, containerd's pid/socket) on tmpfs: a restarted (not recreated) daemon otherwise finds
+    # a stale containerd pid file and dies with "timeout waiting for containerd to start". /var/run -> /run in Alpine.
+    tmpfs: [/run]
     volumes: [dind-data:/var/lib/docker]
     networks: [exec, egress]
 

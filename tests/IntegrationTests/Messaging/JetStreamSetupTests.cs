@@ -45,6 +45,16 @@ public sealed class JetStreamSetupTests(IntegrationTestWebAppFactory factory) : 
     private Task<INatsObjStore> BucketWhenReadyAsync() => WhenReadyAsync(() => ObjectStore.GetObjectStoreAsync(Buckets.ProblemBundles).AsTask());
 
     [Fact]
+    public async Task TestServer_Should_HaveJetStreamEnabled_When_TheFactoryStarts()
+    {
+        // 2.12.1: the factory's NATS is `nats:2` started by Testcontainers' NatsBuilder with `--jetstream` (= `-js`).
+        // Without it, this call fails with "JetStream not enabled" rather than every messaging test timing out.
+        AccountInfoResponse account = await JetStream.GetAccountInfoAsync();
+
+        account.Limits.MaxStreams.ShouldNotBe(0);   // -1 = unlimited
+    }
+
+    [Fact]
     public async Task JetStreamSetup_Should_CreateBothWorkQueueStreams_When_TheApiStarts()
     {
         INatsJSStream jobs = await StreamWhenReadyAsync(Streams.Jobs);
