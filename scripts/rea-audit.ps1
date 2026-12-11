@@ -236,6 +236,19 @@ function Get-JsonKeyPaths($node, [string]$prefix) {
     }
 }
 
+# A native command that may legitimately fail (a missing image is a skip, not an error). Under 'Stop', Windows
+# PowerShell 5.1 turns any stderr line of a redirected native command into a terminating NativeCommandError, so these
+# run with 'Continue' (as Invoke-Rea does) and the caller decides from the exit code.
+function Invoke-Native([scriptblock]$command) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $command 2>$null
+        return [pscustomobject]@{ Output = @($output); ExitCode = $LASTEXITCODE; Text = (@($output) -join "`n").Trim() }
+    }
+    finally { $ErrorActionPreference = $previous }
+}
+
 # ---------------------------------------------------------------- preflight
 if (-not (Get-Command rea -ErrorAction SilentlyContinue)) {
     Write-Host 'FAIL REA    REA CLI not found - npm i -g rea-agents' -ForegroundColor Red
@@ -247,10 +260,6 @@ if ($Build) {
     Write-Host "== dotnet build ($Configuration)"
     & dotnet build (Join-Path $root 'CodeBench.slnx') -c $Configuration --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL BUILD  dotnet build failed' -ForegroundColor Red; exit 1 }
-    Write-Host "== dotnet publish src/Worker ($Configuration) -> artifacts/publish/worker"
-    if (Test-Path $workerPublish) { Remove-Item $workerPublish -Recurse -Force }
-    & dotnet publish (Join-Path $root 'src\Worker') -c $Configuration -o $workerPublish -p:UseAppHost=false --nologo -v quiet
-    if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL BUILD  dotnet publish src/Worker failed' -ForegroundColor Red; exit 1 }
     foreach ($app in 'web', 'marketing') {
         $appDir = Join-Path $root "apps\$app"
         if (-not (Test-Path (Join-Path $appDir 'package.json'))) { continue }
@@ -272,6 +281,14 @@ Info 'REA' "rea $reaVersion - evidence in artifacts/rea/"
 Write-Host "`n== Assembly boundaries"
 $id = 'RA-01'; $title = 'Worker publish output: no database access; config keys only ConnectionStrings:Nats, Sandbox:*, OTEL_*, DOCKER_HOST (AR-02)'
 $workerDll = Join-Path $workerPublish 'CodeBench.Worker.dll'
+$workerBuild = Get-BinPath 'Worker' 'CodeBench.Worker.dll'
+if (Test-Path $workerBuild) {
+    # Always re-published from the CURRENT build (--no-build: the same files src/Worker/Dockerfile ships, no
+    # recompile), so `dotnet build` + this script never audits an older publish left in artifacts/.
+    if (Test-Path $workerPublish) { Remove-Item $workerPublish -Recurse -Force }
+    $publish = Invoke-Native { dotnet publish (Join-Path $root 'src\Worker') -c $Configuration --no-build -o $workerPublish -p:UseAppHost=false --nologo -v quiet }
+    if ($publish.ExitCode -ne 0) { Write-Host "FAIL BUILD  dotnet publish src/Worker --no-build failed: $($publish.Text)" -ForegroundColor Red; exit 1 }
+}
 if (Test-Path $workerDll) {
     $hits = @()
     # 1. What the worker's IL references, its deps.json (transitive packages) and every assembly file that ships.
@@ -310,7 +327,7 @@ if (Test-Path $workerDll) {
     Info $id ("{0} direct refs, {1} deps.json libraries, {2} assemblies shipped; config literals: {3}" -f
         $refs.Count, $libs.Count, $shipped.Count, (($configLiterals | Sort-Object -Unique) -join ', '))
 }
-else { Missing $id $title $workerDll }
+else { Missing $id $title $workerBuild }
 
 # ---------------------------------------------------------------- RA-02 Contracts is BCL-only
 $id = 'RA-02'; $title = 'Contracts DLL references the BCL only (AR-03)'
@@ -346,20 +363,23 @@ else { Missing $id $title $runnerDll }
 
 # ---------------------------------------------------------------- RA-03 (image) the runner that actually ships
 $id = 'RA-03'; $title = "Runner copied out of $SandboxImage references only the allow-list; the image carries no problems (AR-04, ADR 0005)"
-& docker image inspect $SandboxImage *> $null
-if ($LASTEXITCODE -eq 0) {
+$imageProbe = Invoke-Native { docker image inspect $SandboxImage }
+if ($imageProbe.ExitCode -eq 0) {
     $hits = @()
     $imageRunner = Join-Path $evidenceDir 'image-runner'
     if (Test-Path $imageRunner) { Remove-Item $imageRunner -Recurse -Force }
     # A stopped container is enough to read files: nothing in the image runs.
-    $cid = (& docker create $SandboxImage | Out-String).Trim()
-    try {
-        & docker cp "${cid}:/opt/runner" $imageRunner *> $null
-        if ($LASTEXITCODE -ne 0) { $hits += "${SandboxImage}: /opt/runner could not be copied out" }
-        # Through cmd: PowerShell 5.1 would re-encode the binary tar stream between two native commands.
-        $listing = @(& cmd /c "docker export $cid | tar -tf -" 2>$null)
+    $cid = (Invoke-Native { docker create $SandboxImage }).Text
+    $listing = @()
+    if (-not $cid) { $hits += "${SandboxImage}: docker create failed" }
+    else {
+        try {
+            if ((Invoke-Native { docker cp "${cid}:/opt/runner" $imageRunner }).ExitCode -ne 0) { $hits += "${SandboxImage}: /opt/runner could not be copied out" }
+            # Through cmd: PowerShell 5.1 would re-encode the binary tar stream between two native commands.
+            $listing = @((Invoke-Native { cmd /c "docker export $cid | tar -tf -" }).Output | Where-Object { $_ })
+        }
+        finally { Invoke-Native { docker rm -f $cid } | Out-Null }
     }
-    finally { & docker rm -f $cid *> $null }
 
     $imageDll = Join-Path $imageRunner 'CodeBench.Sandbox.Runner.dll'
     if (Test-Path $imageDll) {
@@ -382,7 +402,7 @@ if ($LASTEXITCODE -eq 0) {
         Select-Object -First 8 | ForEach-Object { "${SandboxImage} contains $_" }
 
     Report $id $title $hits
-    $imageId = (& docker image inspect $SandboxImage --format '{{.Id}}' | Out-String).Trim()
+    $imageId = (Invoke-Native { docker image inspect $SandboxImage --format '{{.Id}}' }).Text
     Info $id ("{0} ({1}): {2} refs, {3} assemblies in /opt/runner, {4} files in the image" -f
         $SandboxImage, $imageId.Substring(7, 12), $refs.Count, $files.Count, $listing.Count)
 }
@@ -562,7 +582,7 @@ else {
 
     # ---- RA-07 (Run): the grading pipeline's answer, as the browser receives it
     $tRun = 'Own-app Run scenario: Run -> graded result over HTTP; visible tests only, hidden data never exposed (QY-04)'
-    $grading = (& docker ps -q --filter 'label=com.docker.compose.service=worker' --filter 'status=running' 2>$null | Out-String).Trim()
+    $grading = (Invoke-Native { docker ps -q --filter 'label=com.docker.compose.service=worker' --filter 'status=running' }).Text
     if (-not $grading) {
         $why = 'grading profile not running - docker compose ... --profile grading up -d; powershell -File scripts/load-sandbox-image.ps1'
         if ($Ci) { Report 'RA-07' $tRun @($why) } else { Skip 'RA-07' $tRun $why }

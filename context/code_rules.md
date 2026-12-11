@@ -1277,7 +1277,8 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 dotnet build CodeBench.slnx -c Release                    # zero warnings
 dotnet test CodeBench.slnx                                # all green (Docker running)
 powershell -File scripts/check-rules.ps1                  # rulebook (source)
-powershell -File scripts/rea-audit.ps1                    # rulebook (shipped artefacts, REA) — RA-01..09, build plan Appendix D
+powershell -File scripts/rea-audit.ps1                    # rulebook (shipped artefacts, REA) — RA-01..09, build plan Appendix D; audits the build above
+                                                          # (RA-01 re-publishes the Worker from it with --no-build); -Build also builds + npm-builds first
 dotnet list package --vulnerable --include-transitive     # audit debt
 npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the app exists
 ```
