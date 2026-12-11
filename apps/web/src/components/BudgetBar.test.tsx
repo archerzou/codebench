@@ -13,9 +13,10 @@ describe('BudgetBar', () => {
 
   it('says when usage is over budget', () => {
     render(<BudgetBar used={4198} budget={1024} unit="B" label="Allocations" />)
-    expect(screen.getByRole('meter', { name: 'Allocations' })).toHaveAttribute(
-      'aria-valuetext',
-      '4.1 KB / 1 KB, over budget',
-    )
+    const meter = screen.getByRole('meter', { name: 'Allocations' })
+    expect(meter).toHaveAttribute('aria-valuetext', '4.1 KB / 1 KB, over budget')
+    // aria-valuenow stays inside 0..max (ARIA meter); the measurement itself is in the text.
+    expect(meter).toHaveAttribute('aria-valuenow', '1024')
+    expect(meter).toHaveAttribute('aria-valuemax', '1024')
   })
 })

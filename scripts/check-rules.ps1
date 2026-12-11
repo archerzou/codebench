@@ -232,7 +232,11 @@ if (Test-Path $hostile) {
     if (-not (Test-Path (Join-Path $root 'scripts\test-sandbox.sh'))) { $sb06 += 'scripts/test-sandbox.sh  missing' }
     Report 'SB-06' 'Hostile suite complete and well-formed' $sb06
 }
-else { Skip 'SB-06' 'Hostile suite complete and well-formed' 'no tests/hostile-submissions yet' }
+elseif ($sandboxRunner) {
+    # Sandboxes exist, so the suite must too: a missing folder is a violation, not a skip.
+    Report 'SB-06' 'Hostile suite complete and well-formed' @('tests/hostile-submissions  missing (SandboxRunner exists, so the suite is required)')
+}
+else { Skip 'SB-06' 'Hostile suite complete and well-formed' 'no SandboxRunner yet' }
 
 $webSrc = Join-Path $root 'apps\web\src'
 $marketingDir = Join-Path $root 'apps\marketing'

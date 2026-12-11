@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import { Spinner } from '@/components/Spinner'
 import type { Diagnostic } from '@/features/submissions'
@@ -39,7 +39,9 @@ export function CodeEditor({
   diagnostics = NO_DIAGNOSTICS,
 }: CodeEditorProps) {
   const theme = useResolvedTheme()
-  const editorRef = useRef<CodeEditorHandle | null>(null)
+  // State, not a ref: a result can arrive before Monaco mounts (e.g. a Submit replayed after sign-in), and mounting
+  // must then re-run the marker effect below.
+  const [editor, setEditor] = useState<CodeEditorHandle | null>(null)
   const commands = useRef({ onRun, onSubmit })
   useEffect(() => {
     commands.current = { onRun, onSubmit }
@@ -52,7 +54,7 @@ export function CodeEditor({
 
   // Compile errors → markers (results wireframe): line/column from the runner, 1-based like Monaco.
   useEffect(() => {
-    const model = editorRef.current?.getModel()
+    const model = editor?.getModel()
     if (!model) {
       return
     }
@@ -75,7 +77,7 @@ export function CodeEditor({
           }
         }),
     )
-  }, [diagnostics])
+  }, [diagnostics, editor])
 
   return (
     <Editor
@@ -87,15 +89,15 @@ export function CodeEditor({
       beforeMount={() => {
         defineCodebenchTheme(monaco, theme === 'dark')
       }}
-      onMount={(editor) => {
-        editorRef.current = editor
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      onMount={(mounted) => {
+        mounted.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
           commands.current.onRun?.()
         })
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => {
+        mounted.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => {
           commands.current.onSubmit?.()
         })
-        onReady?.(editor)
+        setEditor(mounted)
+        onReady?.(mounted)
       }}
       onChange={(value) => {
         onChange(value ?? '')

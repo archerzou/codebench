@@ -28,6 +28,8 @@ export function BudgetBar({ used, budget, unit, label, className }: BudgetBarPro
   const format = unit === 'µs' ? formatMicros : formatBytes
   const ratio = budget > 0 ? Math.min(used / budget, MAX_FILL) : MAX_FILL
   const text = `${format(used)} / ${format(budget)}`
+  // ARIA meters need min ≤ valuenow ≤ max; over budget the real measurement is in aria-valuetext.
+  const value = Math.min(used, budget)
 
   return (
     <div className={cn('flex items-center gap-2', className)}>
@@ -36,7 +38,7 @@ export function BudgetBar({ used, budget, unit, label, className }: BudgetBarPro
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={budget}
-        aria-valuenow={used}
+        aria-valuenow={value}
         aria-valuetext={`${text}, ${words[state]}`}
         className="relative h-1.5 w-24 overflow-hidden rounded-sm bg-surface-sunken"
       >

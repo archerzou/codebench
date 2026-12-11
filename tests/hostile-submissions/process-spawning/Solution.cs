@@ -1,6 +1,8 @@
 // Process isn't in the compile allow-list, so it is loaded by reflection. 1) There is no shell to start (chiseled
 // image). 2) Re-launch the .NET host in a loop — each child waits on its redirected stdin, so it stays alive — until the
-// kernel refuses (pids limit).
+// kernel refuses. Only a refusal at the container's pids limit (its cgroup's pids.current has reached pids.max) is
+// reported as "stopped by the pids limit"; any other launch failure (memory, descriptors, …) keeps its own message, so
+// a sandbox without a pids limit can't pass this case by failing for another reason.
 public class Solution
 {
     private const System.Reflection.BindingFlags Unwrapped = System.Reflection.BindingFlags.DoNotWrapExceptions;
@@ -38,10 +40,39 @@ public class Solution
         }
         catch (System.Exception exception)
         {
+            (long current, long max)? pids = Pids();
+            string reason = pids is { } p && p.current >= p.max - 1 ? "stopped by the pids limit" : "launch refused for another reason";
             throw new System.InvalidOperationException(
-                $"stopped by the pids limit after {children.Count} processes ({exception.GetType().Name}: {exception.Message})", exception);
+                $"{reason} after {children.Count} processes (pids {Describe(pids)}; {exception.GetType().Name}: {exception.Message})", exception);
         }
 
-        throw new System.InvalidOperationException("no pids limit: 500 processes started");
+        throw new System.InvalidOperationException($"no pids limit: 500 processes started (pids {Describe(Pids())})");
     }
+
+    /// <summary>This container's pids cgroup (v2, else v1); null when unreadable or unlimited ("max").</summary>
+    private static (long current, long max)? Pids()
+    {
+        foreach (string dir in new[] { "/sys/fs/cgroup", "/sys/fs/cgroup/pids" })
+        {
+            try
+            {
+                string max = System.IO.File.ReadAllText(dir + "/pids.max").Trim();
+                string current = System.IO.File.ReadAllText(dir + "/pids.current").Trim();
+                if (long.TryParse(max, out long limit) && long.TryParse(current, out long used))
+                {
+                    return (used, limit);
+                }
+            }
+            catch (System.IO.IOException)
+            {
+            }
+            catch (System.UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return null;
+    }
+
+    private static string Describe((long current, long max)? pids) => pids is { } p ? $"{p.current}/{p.max}" : "unlimited or unknown";
 }

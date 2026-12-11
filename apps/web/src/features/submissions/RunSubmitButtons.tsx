@@ -33,7 +33,7 @@ export function RunSubmitButtons({ grading, showShortcuts = false }: RunSubmitBu
         variant="primary"
         size="sm"
         onClick={grading.submit}
-        disabled={grading.busy}
+        disabled={grading.busy || !grading.sessionLoaded}
         loading={sending && grading.kind === 'submit'}
         aria-keyshortcuts="Control+Shift+Enter Meta+Shift+Enter"
       >

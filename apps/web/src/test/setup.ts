@@ -7,7 +7,7 @@ import { session } from './session'
 // The thin wrapper around Clerk's useAuth (FE-12): tests flip `session.signedIn` instead of talking to Clerk.
 vi.mock('@/lib/auth', () => ({
   useSession: () => ({
-    isLoaded: true,
+    isLoaded: session.loaded,
     isSignedIn: session.signedIn,
     getToken: () => Promise.resolve(session.signedIn ? 'test-session-jwt' : null),
   }),
@@ -38,6 +38,8 @@ afterEach(() => {
   cleanup()
   server.resetHandlers()
   session.signedIn = false
+  session.loaded = true
+  sessionStorage.clear()
   localStorage.clear()
 })
 afterAll(() => {

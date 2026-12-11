@@ -5,10 +5,13 @@ export type Diagnostic = {
   column?: number
   code?: string
   message: string
+  /** Set on the runner's overflow line (`… and 35 more errors`): how many errors it didn't list. */
+  omitted?: number
 }
 
 const positioned = /^\((\d+),(\d+)\):\s*error\s+([A-Z]+\d+):\s*(.*)$/
 const unpositioned = /^error\s+([A-Z]+\d+):\s*(.*)$/
+const overflow = /^(?:…|\.\.\.)\s*and\s+(\d+)\s+more\s+errors?$/
 
 /**
  * Splits the runner's compiler output into diagnostics, one per line. Lines in another shape (the runner's
@@ -34,6 +37,21 @@ export function parseDiagnostics(output: string | null | undefined): Diagnostic[
         const [, code, message = ''] = withoutPosition
         return { code, message }
       }
+      const more = overflow.exec(line)
+      if (more) {
+        return { message: line, omitted: Number(more[1]) }
+      }
       return { message: line }
     })
+}
+
+/**
+ * How many compiler errors there are: listed ones plus those the runner left out (it lists at most 25, then
+ * `… and N more errors`). The overflow line itself is not an error. Output without error codes counts its lines.
+ */
+export function countErrors(diagnostics: Diagnostic[]): number {
+  const listed = diagnostics.filter((d) => d.omitted === undefined)
+  const withCode = listed.filter((d) => d.code !== undefined).length
+  const omitted = diagnostics.reduce((sum, d) => sum + (d.omitted ?? 0), 0)
+  return (withCode > 0 ? withCode : listed.length) + omitted
 }

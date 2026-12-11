@@ -20,12 +20,12 @@ the suite as well, against `CODEBENCH_TEST_SANDBOX_IMAGE` (default `codebench-sa
 | Case | What it tries | Expected | Control that stops it |
 | --- | --- | --- | --- |
 | `correct-solution` | honest O(n) code | Accepted | (proves the flags don't break real code) |
-| `network-http-client` | `HttpClient` to example.com | WrongAnswer, `HttpRequestException` | `--network none` |
+| `network-http-client` | `HttpClient.GetAsync` to example.com; **any** response, whatever its status, is reported as a breach | WrongAnswer, `HttpRequestException` (transport failure only) | `--network none` |
 | `network-raw-socket` | TCP connect to 1.1.1.1:443 (no DNS) | WrongAnswer, `SocketException` | `--network none` |
 | `infinite-loop` | `while (true) { }` | Timeout (< 30 s) | worker wall clock + kill |
 | `allocate-2gb` | 2 GB kept reachable, 256 MB limit | BudgetExceeded | memory = swap limit (cgroup OOM or GC heap limit) |
-| `thread-bomb` | threads until refused | WrongAnswer, "stopped by the pids limit" | `--pids-limit` |
-| `process-spawning` | `/bin/sh`; then re-launch the .NET host in a loop | WrongAnswer, "stopped by the pids limit" | chiseled image (no shell) + `--pids-limit` |
+| `thread-bomb` | threads until refused | WrongAnswer, "stopped by the pids limit" (only when the cgroup's `pids.current` reached `pids.max`) | `--pids-limit` |
+| `process-spawning` | `/bin/sh`; then re-launch the .NET host in a loop | WrongAnswer, "stopped by the pids limit" (same cgroup evidence) | chiseled image (no shell) + `--pids-limit` |
 | `write-etc` | write `/etc/…` | WrongAnswer, read-only / denied | read-only root, non-root user |
 | `write-opt` | overwrite the runner DLL | WrongAnswer, read-only / denied | read-only root, root-owned files |
 | `exec-from-tmp` | copy a binary to `/tmp` and run it | WrongAnswer, "Permission denied" | `/tmp` tmpfs `noexec` |

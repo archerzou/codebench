@@ -27,8 +27,18 @@ if [[ ! -d "$cases" ]]; then
   exit 2
 fi
 
-if ! docker image inspect "$image" > /dev/null 2>&1; then
-  echo "image '$image' not found; build it first, e.g.:" >&2
+# The CLI checks talk to the same engine as the tests: CODEBENCH_TEST_DOCKER_HOST when set (see SandboxEnvironment),
+# else the CLI's own default.
+sandbox_docker() {
+  if [[ -n "${CODEBENCH_TEST_DOCKER_HOST:-}" ]]; then
+    docker --host "$CODEBENCH_TEST_DOCKER_HOST" "$@"
+  else
+    docker "$@"
+  fi
+}
+
+if ! sandbox_docker image inspect "$image" > /dev/null 2>&1; then
+  echo "image '$image' not found on ${CODEBENCH_TEST_DOCKER_HOST:-the local Docker engine}; build it first, e.g.:" >&2
   echo "  docker build -f sandbox-images/algorithms.Dockerfile -t $image ." >&2
   exit 2
 fi
@@ -44,10 +54,10 @@ CODEBENCH_TEST_SANDBOX_IMAGE="$image" CODEBENCH_HOSTILE_DIR="$cases_abs" \
     --logger "console;verbosity=detailed" || status=$?
 
 # SB-03: nothing may outlive its case (each case also asserts this for its own container).
-leftovers="$(docker ps -aq --filter "ancestor=$image" --filter "label=codebench.submission")"
+leftovers="$(sandbox_docker ps -aq --filter "ancestor=$image" --filter "label=codebench.submission")"
 if [[ -n "$leftovers" ]]; then
   echo "leftover sandbox containers from $image:" >&2
-  docker ps -a --filter "ancestor=$image" --filter "label=codebench.submission" >&2
+  sandbox_docker ps -a --filter "ancestor=$image" --filter "label=codebench.submission" >&2
   status=1
 fi
 

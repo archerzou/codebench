@@ -31,7 +31,9 @@ export function useGrading({ problemId, slug, getCode }: GradingOptions) {
   const id = latest.data?.id
   const result = useSubmissionResult(id)
 
-  const waiting = id !== undefined && !result.isError && !(result.data !== undefined && isFinal(result.data.status))
+  // Busy until the last submission is final — also while its polling is failing: the job is still running server-side,
+  // and starting another would replace it on screen (the panel's Retry refetches the same id).
+  const waiting = id !== undefined && !(result.data !== undefined && isFinal(result.data.status))
   const busy = run.isPending || submit.isPending || waiting
 
   const signIn = useCallback(() => {
@@ -43,6 +45,9 @@ export function useGrading({ problemId, slug, getCode }: GradingOptions) {
       if (busy) {
         return // buttons are disabled too; this guards the keyboard shortcuts (FE-07)
       }
+      if (next === 'submit' && !isLoaded) {
+        return // Clerk is still loading: "signed out" isn't known yet, so don't send a signed-in learner to sign-in
+      }
       const code = getCode()
       if (next === 'submit' && !isSignedIn) {
         savePendingSubmit(slug, code)
@@ -51,7 +56,7 @@ export function useGrading({ problemId, slug, getCode }: GradingOptions) {
       }
       ;(next === 'submit' ? submit : run).mutate({ problemId, code })
     },
-    [busy, getCode, isSignedIn, problemId, run, signIn, slug, submit],
+    [busy, getCode, isLoaded, isSignedIn, problemId, run, signIn, slug, submit],
   )
 
   // Back from sign-in with a parked Submit for this problem: send it once (taking it removes it, so a re-render or
@@ -76,6 +81,8 @@ export function useGrading({ problemId, slug, getCode }: GradingOptions) {
     result,
     busy,
     isSignedIn,
+    /** Submit needs to know whether the learner is signed in; until Clerk has loaded it stays disabled. */
+    sessionLoaded: isLoaded,
     run: () => {
       start('run')
     },

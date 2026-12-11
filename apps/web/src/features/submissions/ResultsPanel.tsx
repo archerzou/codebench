@@ -7,7 +7,7 @@ import { VerdictBadge } from '@/components/VerdictBadge'
 import { ApiError } from '@/lib/api'
 import type { SubmissionKind } from '@/lib/domain'
 import { formatMicros } from '@/lib/format'
-import { type Diagnostic, parseDiagnostics } from './diagnostics'
+import { countErrors, type Diagnostic, parseDiagnostics } from './diagnostics'
 import { isMac } from './shortcuts'
 import { TestResultRow } from './TestResultRow'
 import type { SubmissionResult } from './types'
@@ -113,7 +113,8 @@ function describe(
         status: <span>Sign in required</span>,
         details: (
           <div className="flex flex-wrap items-center gap-3 p-3 text-sm text-ink">
-            <p>Sign in to run this problem.</p>
+            {/* The API's sentence when it sends one (FE: errors render ApiError.detail); ours as the fallback. */}
+            <p>{request.error.detail ?? 'Sign in to run this problem.'}</p>
             <Button variant="secondary" size="sm" onClick={grading.signIn}>
               <LogIn aria-hidden="true" />
               Sign in
@@ -168,12 +169,13 @@ function describe(
 
   if (data.verdict === 'compileError') {
     const diagnostics = parseDiagnostics(data.compilerOutput)
+    const errors = countErrors(diagnostics)
     return {
       status: (
         <>
           <VerdictBadge verdict="compileError" />
           <span>
-            {diagnostics.length} {diagnostics.length === 1 ? 'error' : 'errors'}
+            {errors} {errors === 1 ? 'error' : 'errors'}
           </span>
         </>
       ),

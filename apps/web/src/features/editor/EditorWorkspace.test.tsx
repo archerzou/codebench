@@ -236,14 +236,19 @@ describe('EditorWorkspace grading', () => {
     server.use(
       http.get(`${API}/problems/sum-of-evens`, () => HttpResponse.json(detail({ isFree: false }))),
       http.post(`${API}/runs`, () =>
-        HttpResponse.json({ title: 'Submissions.SignInRequired', status: 401 }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } }),
+        HttpResponse.json(
+          { title: 'Submissions.SignInRequired', status: 401, detail: 'Sign in to run code against this problem.' },
+          { status: 401, headers: { 'Content-Type': 'application/problem+json' } },
+        ),
       ),
     )
     const { router } = renderEditor()
     const panel = await ready()
 
     await userEvent.click(firstButton(/^Run/))
-    await userEvent.click(await within(panel).findByRole('button', { name: 'Sign in' }))
+    const signIn = await within(panel).findByRole('button', { name: 'Sign in' })
+    expect(within(panel).getByText('Sign in to run code against this problem.')).toBeInTheDocument() // ApiError.detail
+    await userEvent.click(signIn)
 
     expect(router.state.location.pathname).toBe('/sign-in')
   })
@@ -261,6 +266,53 @@ describe('EditorWorkspace grading', () => {
     await waitFor(() => {
       expect(posted).toHaveLength(2)
     })
+  })
+
+  it('keeps the submission active while polling fails, until Retry gets the result', async () => {
+    let polls = 0
+    server.use(
+      http.get(`${API}/problems/sum-of-evens`, () => HttpResponse.json(detail())),
+      http.post(`${API}/runs`, () => HttpResponse.json({ id: SUBMISSION_ID }, { status: 202 })),
+      http.get(`${API}/submissions/${SUBMISSION_ID}`, () => {
+        polls++
+        return polls === 1
+          ? HttpResponse.json({ title: 'Server.Unavailable', status: 503 }, { status: 503, headers: { 'Content-Type': 'application/problem+json' } })
+          : HttpResponse.json(result())
+      }),
+    )
+    renderEditor()
+    const panel = await ready()
+
+    await userEvent.click(firstButton(/^Run/))
+    const alert = await within(panel).findByRole('alert')
+
+    // The job may still be running server-side: starting another would hide its result.
+    expect(alert).toHaveTextContent('Server.Unavailable')
+    for (const button of screen.getAllByRole('button', { name: /^(Run|Submit)/ })) {
+      expect(button).toBeDisabled()
+    }
+
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => {
+      expect(within(panel).getByRole('status')).toHaveTextContent('Wrong answer')
+    }, SLOW)
+    expect(firstButton(/^Submit/)).toBeEnabled()
+  })
+
+  it('does not treat a still-loading session as signed out', async () => {
+    session.loaded = false
+    const posted = serve('submissions', result())
+    const { router } = renderEditor()
+    await ready()
+
+    expect(firstButton(/^Submit/)).toBeDisabled()
+    expect(firstButton(/^Run/)).toBeEnabled()
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true, shiftKey: true })
+
+    expect(router.state.location.pathname).toBe('/problems/sum-of-evens')
+    expect(sessionStorage.getItem(PENDING_KEY)).toBeNull()
+    expect(posted).toHaveLength(0)
   })
 
   it('runs with Ctrl+Enter from anywhere on the page', async () => {
