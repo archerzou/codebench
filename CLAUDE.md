@@ -62,7 +62,7 @@ There is **no** Domain/Application/Infrastructure/SharedKernel split.
 - **Submissions are enqueued through the outbox** (submission + outbox row in one `SaveChangesAsync`), never by publishing to NATS inside a request.
 - **User code runs only in a sandbox container** on the `sandbox-daemon` (never the host socket) with no network, read-only rootfs, dropped caps, non-root, pids/memory/CPU limits and a worker-enforced timeout.
 - **Roles/permissions live in our DB** (`learner`/`author`/`admin`); Clerk claims are UI hints only.
-- **Secrets**: only `*.env.example` is committed. Nothing named `*SECRET*`, server `*API_KEY*` or `*PASSWORD*` goes into the web app's runtime `config.js`.
+- **Secrets**: only `*.env.example` is committed (plus `deploy/.env.ci`: throwaway `e2e-throwaway-…` values for the nightly e2e stack, checked by SC-01). Nothing named `*SECRET*`, server `*API_KEY*` or `*PASSWORD*` goes into the web app's runtime `config.js`.
 
 ## Build, run & test
 

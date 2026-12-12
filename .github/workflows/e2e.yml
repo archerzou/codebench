@@ -1,0 +1,104 @@
+# Build plan 3.4 (guide 06): nightly end-to-end smoke test against the full Compose stack, built from the checkout.
+#
+#   deploy/.env.ci (throwaway values) + Clerk's public values from repository variables
+#   → sandbox image built and loaded into sandbox-daemon → `compose up --build --wait` (app + grading profiles)
+#   → Playwright (e2e/): open a free problem, press Run, see graded result rows
+#   → report, traces and compose logs uploaded; the stack is destroyed.
+#
+# Repository variables (Settings → Secrets and variables → Actions → Variables) — public values, not secrets:
+#   E2E_CLERK_PUBLISHABLE_KEY   pk_test_… of the Clerk development instance (the web app needs it to render)
+#   E2E_CLERK_ISSUER            https://<instance>.clerk.accounts.dev (the API validates it at start-up)
+name: e2e
+
+on:
+  schedule:
+    - cron: '0 15 * * *'   # 15:00 UTC = 04:00 NZDT
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE: docker compose -f deploy/docker-compose.yml --env-file deploy/.env.e2e --profile app --profile grading
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Write the e2e environment
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ vars.E2E_CLERK_PUBLISHABLE_KEY }}
+          CLERK_ISSUER: ${{ vars.E2E_CLERK_ISSUER }}
+        run: |
+          if [ -z "$CLERK_PUBLISHABLE_KEY" ] || [ -z "$CLERK_ISSUER" ]; then
+            echo "::error::Set the repository variables E2E_CLERK_PUBLISHABLE_KEY and E2E_CLERK_ISSUER (see the header of e2e.yml)."
+            exit 1
+          fi
+          cp deploy/.env.ci deploy/.env.e2e   # git-ignored (deploy/.env.*)
+          {
+            echo "CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY}"
+            echo "CLERK_ISSUER=${CLERK_ISSUER}"
+          } >> deploy/.env.e2e
+
+      - name: Build the sandbox image
+        run: |
+          set -a; . deploy/.env.e2e; set +a
+          docker build -f sandbox-images/algorithms.Dockerfile \
+            -t "ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${SANDBOX_TAG}" .
+
+      - name: Start sandbox-daemon and load the image into it
+        run: |
+          set -a; . deploy/.env.e2e; set +a
+          $COMPOSE up -d sandbox-daemon
+          for _ in $(seq 1 60); do
+            $COMPOSE exec -T sandbox-daemon docker version > /dev/null 2>&1 && break
+            sleep 2
+          done
+          docker save "ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${SANDBOX_TAG}" | $COMPOSE exec -T sandbox-daemon docker load
+
+      - name: Start the stack (build from the checkout)
+        run: $COMPOSE up -d --build --wait --wait-timeout 600
+
+      - name: Wait for the API
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://api.codebench.localhost/health
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Playwright smoke test
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Compose state and logs
+        if: always()
+        run: |
+          $COMPOSE ps -a > e2e/compose-ps.txt 2>&1 || true
+          $COMPOSE logs --no-color --timestamps > e2e/compose-logs.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+            e2e/compose-ps.txt
+            e2e/compose-logs.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Tear down
+        if: always()
+        run: $COMPOSE down -v --remove-orphans || true
