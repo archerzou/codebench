@@ -1,10 +1,10 @@
 using Npgsql;
-using Serilog;
-using Serilog.Sinks.OpenTelemetry;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Serilog;
+using Serilog.Sinks.OpenTelemetry;
 
 namespace Web.Api.Common.Extensions;
 

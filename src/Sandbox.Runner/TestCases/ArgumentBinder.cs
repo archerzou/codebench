@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace CodeBench.Sandbox.Runner.Tests;
+namespace CodeBench.Sandbox.Runner.TestCases;
 
 /// <summary>
 /// Turns a test's <c>args</c> (a JSON array, one element per parameter; elements may be <c>$gen</c> specs) into CLR

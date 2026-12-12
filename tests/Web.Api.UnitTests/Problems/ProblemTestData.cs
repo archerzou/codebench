@@ -16,20 +16,20 @@ internal static class ProblemTestData
         int sortOrder = 0,
         string? title = null,
         IReadOnlyList<string>? tags = null) => new()
-    {
-        Slug = slug,
-        Title = title ?? $"Title {slug}",
-        Track = track,
-        Difficulty = difficulty,
-        GraderKind = GraderKind.Algorithms,
-        IsFree = isFree,
-        SortOrder = sortOrder,
-        Signature = "public int Solve(int x)",
-        StatementMarkdown = $"Statement of {slug}",
-        StarterCode = "public class Solution { }",
-        ReferenceSolution = "public class Solution { /* SECRET-REFERENCE */ }",
-        Tags = tags ?? ["arrays"]
-    };
+        {
+            Slug = slug,
+            Title = title ?? $"Title {slug}",
+            Track = track,
+            Difficulty = difficulty,
+            GraderKind = GraderKind.Algorithms,
+            IsFree = isFree,
+            SortOrder = sortOrder,
+            Signature = "public int Solve(int x)",
+            StatementMarkdown = $"Statement of {slug}",
+            StarterCode = "public class Solution { }",
+            ReferenceSolution = "public class Solution { /* SECRET-REFERENCE */ }",
+            Tags = tags ?? ["arrays"]
+        };
 
     public static async Task<Problem> AddAsync(
         ApplicationDbContext db,

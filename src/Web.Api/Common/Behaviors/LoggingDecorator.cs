@@ -1,7 +1,7 @@
-﻿using Web.Api.Common.Messaging;
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
 using Serilog.Context;
 using Web.Api.Common;
+using Web.Api.Common.Messaging;
 
 namespace Web.Api.Common.Behaviors;
 

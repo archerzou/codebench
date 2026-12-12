@@ -1,10 +1,10 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
-using Web.Api.Common.Caching;
 using Web.Api.Authentication;
 using Web.Api.Authorization;
 using Web.Api.Common;
+using Web.Api.Common.Caching;
 using Web.Api.Common.Endpoints;
 using Web.Api.Common.Extensions;
 using Web.Api.Common.Messaging;
@@ -121,9 +121,20 @@ public static class GetProblem
                 .Where(p => p.Slug == slug && p.Status == ProblemStatus.Published)
                 .Select(p => new
                 {
-                    p.Id, p.Slug, p.Title, p.Track, p.Difficulty, p.IsFree, p.Version, p.Signature,
-                    p.StatementMarkdown, p.StarterCode, p.Limits.TimeoutSeconds, p.Limits.MemoryMb,
-                    p.PlanRulesJson, p.MetricsJson
+                    p.Id,
+                    p.Slug,
+                    p.Title,
+                    p.Track,
+                    p.Difficulty,
+                    p.IsFree,
+                    p.Version,
+                    p.Signature,
+                    p.StatementMarkdown,
+                    p.StarterCode,
+                    p.Limits.TimeoutSeconds,
+                    p.Limits.MemoryMb,
+                    p.PlanRulesJson,
+                    p.MetricsJson
                 })
                 .SingleOrDefaultAsync(cancellationToken);
 

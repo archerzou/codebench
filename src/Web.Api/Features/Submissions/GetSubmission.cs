@@ -77,8 +77,16 @@ public static class GetSubmission
                 .Where(s => s.Id == query.SubmissionId)
                 .Select(s => new
                 {
-                    s.Id, s.UserId, s.ProblemId, s.ProblemVersion, s.Kind, s.Status, s.Verdict, s.CompilerOutput,
-                    s.CreatedAt, s.GradedAt
+                    s.Id,
+                    s.UserId,
+                    s.ProblemId,
+                    s.ProblemVersion,
+                    s.Kind,
+                    s.Status,
+                    s.Verdict,
+                    s.CompilerOutput,
+                    s.CreatedAt,
+                    s.GradedAt
                 })
                 .SingleOrDefaultAsync(cancellationToken);
 

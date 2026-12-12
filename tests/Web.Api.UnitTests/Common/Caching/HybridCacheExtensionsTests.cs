@@ -14,7 +14,8 @@ public sealed class HybridCacheExtensionsTests : BaseHandlerTest
     {
         HybridCache cache = CreateCache();
         int calls = 0;
-        ValueTask<string?> Load(int _, CancellationToken __) { calls++; return ValueTask.FromResult<string?>("found"); }
+        ValueTask<string?> Load(int _, CancellationToken __)
+        { calls++; return ValueTask.FromResult<string?>("found"); }
 
         (await cache.GetOrCreateUnlessNullAsync("k", 0, Load, Options, tags: null, CancellationToken.None)).ShouldBe("found");
         (await cache.GetOrCreateUnlessNullAsync("k", 0, Load, Options, tags: null, CancellationToken.None)).ShouldBe("found");
@@ -56,7 +57,8 @@ public sealed class HybridCacheExtensionsTests : BaseHandlerTest
     {
         HybridCache cache = CreateCache();
         int calls = 0;
-        ValueTask<string?> Load(int _, CancellationToken __) { calls++; return ValueTask.FromResult<string?>($"v{calls}"); }
+        ValueTask<string?> Load(int _, CancellationToken __)
+        { calls++; return ValueTask.FromResult<string?>($"v{calls}"); }
 
         (await cache.GetOrCreateUnlessNullAsync("problems:x", 0, Load, Options, ["problems"], CancellationToken.None)).ShouldBe("v1");
         await cache.RemoveByTagAsync("problems");

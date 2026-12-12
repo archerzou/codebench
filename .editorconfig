@@ -1,5 +1,11 @@
 root = true
 
+# Every file: LF line endings (the repository stores LF and .gitattributes checks out LF on every OS, so Linux CI,
+# containers and `dotnet format --verify-no-changes` see what Windows editors save). Decided 2026-12-12 (XC-07).
+[*]
+end_of_line = lf
+insert_final_newline = true
+
 # C# files
 [*.cs]
 
@@ -11,7 +17,7 @@ indent_style = space
 tab_width = 4
 
 # New line preferences
-end_of_line = crlf
+end_of_line = lf
 insert_final_newline = true
 
 #### .NET Coding Conventions ####

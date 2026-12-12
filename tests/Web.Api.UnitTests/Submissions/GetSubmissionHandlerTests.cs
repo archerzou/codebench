@@ -31,12 +31,21 @@ public sealed class GetSubmissionHandlerTests : BaseHandlerTest
         db.SubmissionTestResults.AddRange(
             SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent
             {
-                TestName = "Secret", IsHidden = true, Passed = false, ElapsedMicros = 9, AllocatedBytes = 64,
-                Message = SecretMessage, DetailsJson = """{"args":[7,7,7]}"""
+                TestName = "Secret",
+                IsHidden = true,
+                Passed = false,
+                ElapsedMicros = 9,
+                AllocatedBytes = 64,
+                Message = SecretMessage,
+                DetailsJson = """{"args":[7,7,7]}"""
             }),
             SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent
             {
-                TestName = "Empty", Passed = false, ElapsedMicros = 2, Message = "expected 0 but got 1", DetailsJson = """{"got":1}"""
+                TestName = "Empty",
+                Passed = false,
+                ElapsedMicros = 2,
+                Message = "expected 0 but got 1",
+                DetailsJson = """{"got":1}"""
             }),
             SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent { TestName = "Example", Passed = true, ElapsedMicros = 3 }));
         await db.SaveChangesAsync();

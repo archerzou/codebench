@@ -1,4 +1,4 @@
-namespace CodeBench.Sandbox.Runner.Tests;
+namespace CodeBench.Sandbox.Runner.TestCases;
 
 /// <summary>
 /// SplitMix64: a tiny, well-known PRNG with a fixed algorithm, so a generator with a given seed produces the same data

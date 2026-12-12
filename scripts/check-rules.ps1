@@ -452,6 +452,26 @@ foreach ($f in ($testFiles | Where-Object { $_.Name -clike '*Tests.cs' })) {
         $nm10 += "$(Rel $f)  integration tests in a feature folder are one class per slice: no slice '$target' in Features/$relDir"
     }
 }
+# NM-10 for the Worker and Sandbox.Runner test projects: {SrcFolder...}/{Type}Tests mirroring the project they test
+# (unit tests name a type in that folder; integration tests may name a concern, but the folder must exist).
+$mirrors = @(
+    @{ Tests = 'tests\Worker.UnitTests'; Src = 'src\Worker'; Unit = $true },
+    @{ Tests = 'tests\Worker.IntegrationTests'; Src = 'src\Worker'; Unit = $false },
+    @{ Tests = 'tests\Sandbox.Runner.UnitTests'; Src = 'src\Sandbox.Runner'; Unit = $true }
+)
+foreach ($mirror in $mirrors) {
+    $testRoot = Join-Path $root $mirror.Tests
+    $srcRoot = Join-Path $root $mirror.Src
+    if (-not (Test-Path $testRoot)) { continue }
+    foreach ($f in (Get-ChildItem $testRoot -Recurse -File -Filter '*Tests.cs' | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })) {
+        $relDir = (Split-Path $f.FullName -Parent).Substring($testRoot.Length).TrimStart([char]92)
+        $target = $f.BaseName -creplace 'Tests$', ''
+        if (-not $relDir) { $nm10 += "$(Rel $f)  test classes sit in a folder that mirrors $($mirror.Src)"; continue }
+        $srcDir = Join-Path $srcRoot $relDir
+        if (-not (Test-Path $srcDir)) { $nm10 += "$(Rel $f)  folder '$relDir' mirrors nothing under $($mirror.Src)"; continue }
+        if ($mirror.Unit -and -not (Test-Path (Join-Path $srcDir "$target.cs"))) { $nm10 += "$(Rel $f)  no type '$target' in $($mirror.Src)\$relDir" }
+    }
+}
 Report 'NM-10' 'Test files mirror what they test' $nm10
 
 # NM-11 test method names {Subject}_Should_{Outcome}[_When_{Condition}]
@@ -502,6 +522,12 @@ foreach ($f in $csFiles) {
 }
 Report 'XC-02' 'Every #pragma warning disable has a justification comment' $xc02
 Report 'XC-03' 'No sync-over-async' (Find $srcFiles '\.Result\b(?!\s*<)|\.Wait\(\)|GetAwaiter\(\)\.GetResult\(\)' | Where-Object { $_ -notmatch 'Result\.(Success|Failure)|IsSuccess|result\.Result' })
+# XC-07 line endings: the repository stores LF only, and .gitattributes keeps every checkout LF (any OS, any autocrlf).
+$xc07 = @()
+$attributes = Join-Path $root '.gitattributes'
+if (-not (Test-Path $attributes) -or -not (Select-String -Path $attributes -Pattern '^\*\s+text=auto\s+eol=lf' -Quiet)) { $xc07 += '.gitattributes  missing "* text=auto eol=lf"' }
+$xc07 += @(& git -C $root ls-files --eol 2>$null | Where-Object { $_ -match '^i/(crlf|mixed)\s' } | ForEach-Object { ($_ -split "`t", 2)[1] + '  stored with CRLF' })
+Report 'XC-07' 'Line endings: LF in the repository and every checkout (.gitattributes)' $xc07
 
 Write-Host ''
 if ($failed -gt 0) { Write-Host "$failed rule(s) failed." -ForegroundColor Red; exit 1 }

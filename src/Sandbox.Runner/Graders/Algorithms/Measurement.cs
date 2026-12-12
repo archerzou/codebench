@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using CodeBench.Sandbox.Runner.Compilation;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
 namespace CodeBench.Sandbox.Runner.Graders.Algorithms;
 

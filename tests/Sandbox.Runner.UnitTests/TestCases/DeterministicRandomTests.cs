@@ -1,6 +1,6 @@
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
-namespace Sandbox.Runner.UnitTests.Tests;
+namespace Sandbox.Runner.UnitTests.TestCases;
 
 /// <summary>SplitMix64 matches the published reference output, so seeded data is the same everywhere.</summary>
 public sealed class DeterministicRandomTests

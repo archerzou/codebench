@@ -1,7 +1,7 @@
 using System.Text.Json;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
-namespace Sandbox.Runner.UnitTests.Tests;
+namespace Sandbox.Runner.UnitTests.TestCases;
 
 /// <summary>2.7.4: JSON args bind to the parameter types; generators expand once; each Bind is a fresh copy.</summary>
 public sealed class ArgumentBinderTests

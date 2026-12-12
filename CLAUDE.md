@@ -70,6 +70,7 @@ There is **no** Domain/Application/Infrastructure/SharedKernel split.
 - `dotnet test CodeBench.slnx` — integration tests use Testcontainers, so Docker must be running.
 - Infra for local dev: `docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml --env-file deploy/.env up -d`, then `dotnet watch --project src/Web.Api`. Compose profiles: `app`, `grading`, `backup`.
 - **Analyzer-strict**: `TreatWarningsAsErrors` + `AnalysisMode=All` + SonarAnalyzer, for every project. Keep code warning-clean; prefer collection expressions (`[.. x]`) and `ToUpperInvariant`.
+- **One format (XC-07)**: LF line endings everywhere (`.gitattributes`, `.editorconfig`); `dotnet format CodeBench.slnx --verify-no-changes` must pass (CI runs it).
 
 ## Skills (prefer these for common tasks)
 

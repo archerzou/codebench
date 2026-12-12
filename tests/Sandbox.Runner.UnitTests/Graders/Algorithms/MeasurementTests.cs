@@ -1,7 +1,7 @@
 using System.Text.Json;
 using CodeBench.Sandbox.Runner.Compilation;
 using CodeBench.Sandbox.Runner.Graders.Algorithms;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
 namespace Sandbox.Runner.UnitTests.Graders.Algorithms;
 

@@ -1,7 +1,7 @@
-﻿using Web.Api.Common.Messaging;
-using FluentValidation;
+﻿using FluentValidation;
 using FluentValidation.Results;
 using Web.Api.Common;
+using Web.Api.Common.Messaging;
 
 namespace Web.Api.Common.Behaviors;
 
