@@ -262,9 +262,16 @@ if (Test-Path $envCi) {
     $n = 0
     foreach ($line in Get-Content $envCi) {
         $n++
-        if ($line -cmatch '^\s*([A-Z0-9_]*(PASSWORD|SECRET|TOKEN|KEY)[A-Z0-9_]*)\s*=\s*([^#\s]*)') {
-            if ($Matches[3] -and $Matches[3] -notlike 'e2e-throwaway*') { $sc01 += "deploy/.env.ci:$n  $($Matches[1]) must be empty or e2e-throwaway-..." }
-        }
+        if ($line -cnotmatch '^\s*(?:export\s+)?([A-Z0-9_]*(?:PASSWORD|SECRET|TOKEN|KEY)[A-Z0-9_]*)\s*=(.*)$') { continue }
+        $name = $Matches[1]
+        $raw = $Matches[2]
+        # The value as `. file` (e2e.yml) and compose read it: a quoted string up to its closing quote, otherwise the
+        # first word. '#' starts a comment only after whitespace — `X=#abc` is the value "#abc", `X= # note` is empty.
+        $rest = $raw.TrimStart()
+        if ($raw -match '^\s*$' -or $raw -match '^\s+#') { $value = '' }
+        elseif ($rest -match '^"([^"]*)"' -or $rest -match "^'([^']*)'") { $value = $Matches[1] }
+        else { $value = ($rest -split '\s', 2)[0] }
+        if ($value -and $value -notlike 'e2e-throwaway*') { $sc01 += "deploy/.env.ci:$n  $name must be empty or e2e-throwaway-..." }
     }
 }
 Report 'SC-01' 'No secret values in source (incl. committed appsettings and deploy/.env.ci)' $sc01

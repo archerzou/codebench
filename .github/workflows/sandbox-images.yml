@@ -5,7 +5,8 @@
 #   ghcr.io/<owner>/codebench-sandbox-<kind>:latest       the worker's default (SANDBOX_TAG=latest)
 #
 # Triggers on what can change the image or the verdicts it produces: the runner and the contracts it is built from,
-# the Dockerfiles, the hostile cases, the worker's sandbox code (its flags define the container) and the suite script.
+# the root build inputs the Dockerfile copies (Directory.*.props, .editorconfig), the Dockerfiles, the hostile cases,
+# the worker's sandbox code (its flags define the container) and the suite script.
 # problems/ is NOT in the image (ADR 0005): bundles arrive on stdin per job.
 name: sandbox-images
 
@@ -15,6 +16,9 @@ on:
     paths:
       - 'src/Sandbox.Runner/**'
       - 'src/Contracts/**'
+      - 'Directory.Packages.props'   # root build inputs the Dockerfile copies (package versions, e.g. Roslyn)
+      - 'Directory.Build.props'
+      - '.editorconfig'
       - 'sandbox-images/**'
       - 'tests/hostile-submissions/**'
       - 'src/Worker/Sandbox/**'
@@ -25,6 +29,9 @@ on:
     paths:   # same list as above (no YAML anchors: keep it portable)
       - 'src/Sandbox.Runner/**'
       - 'src/Contracts/**'
+      - 'Directory.Packages.props'   # root build inputs the Dockerfile copies (package versions, e.g. Roslyn)
+      - 'Directory.Build.props'
+      - '.editorconfig'
       - 'sandbox-images/**'
       - 'tests/hostile-submissions/**'
       - 'src/Worker/Sandbox/**'
