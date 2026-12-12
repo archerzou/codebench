@@ -679,7 +679,9 @@ control fired. A hostile case never expects Accepted. Never loosen a flag or an 
 
 Only `*.env.example` files are committed, with secret values empty. Real values: `deploy/.env`
 (git-ignored), `dotnet user-secrets`, GitHub Actions secrets. Rotate anything that leaks.
-**Check:** `check-rules.ps1` SC-01 + GitHub secret scanning/push protection.
+One exception: `deploy/.env.ci` (nightly e2e, guide 06) — throwaway values for a stack that lives minutes on a CI
+runner: every credential-like value is empty or `e2e-throwaway-…`; Clerk's public values come from repository variables.
+**Check:** `check-rules.ps1` SC-01 (incl. the `.env.ci` rule, probe-tested) + GitHub secret scanning/push protection.
 
 ---
 
@@ -1306,7 +1308,7 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 dotnet build CodeBench.slnx -c Release                    # zero warnings
 dotnet test CodeBench.slnx                                # all green (Docker running)
 dotnet format CodeBench.slnx --verify-no-changes          # XC-07 (CI runs it too)
-powershell -File scripts/check-rules.ps1                  # rulebook (source)
+powershell -File scripts/check-rules.ps1                  # rulebook (source) — Windows PowerShell 5.1 or pwsh; CI runs it on Linux (ci.yml `rules`)
 powershell -File scripts/rea-audit.ps1                    # rulebook (shipped artefacts, REA) — RA-01..09, build plan Appendix D; audits the build above
                                                           # (RA-01 re-publishes the Worker from it with --no-build); -Build also builds + npm-builds first
 dotnet list package --vulnerable --include-transitive     # audit debt

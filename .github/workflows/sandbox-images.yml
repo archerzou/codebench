@@ -1,0 +1,91 @@
+# Build plan 3.3 (guide 06, SB-06): sandbox images are built, attacked with the hostile-submission suite, and only then
+# pushed — on main only. The image that passed the suite is the image that is pushed (tagged, not rebuilt).
+#
+#   ghcr.io/<owner>/codebench-sandbox-<kind>:<full sha>   pin with SANDBOX_TAG=<sha> (deploy/.env)
+#   ghcr.io/<owner>/codebench-sandbox-<kind>:latest       the worker's default (SANDBOX_TAG=latest)
+#
+# Triggers on what can change the image or the verdicts it produces: the runner and the contracts it is built from,
+# the Dockerfiles, the hostile cases, the worker's sandbox code (its flags define the container) and the suite script.
+# problems/ is NOT in the image (ADR 0005): bundles arrive on stdin per job.
+name: sandbox-images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/Sandbox.Runner/**'
+      - 'src/Contracts/**'
+      - 'sandbox-images/**'
+      - 'tests/hostile-submissions/**'
+      - 'src/Worker/Sandbox/**'
+      - 'tests/Worker.IntegrationTests/**'
+      - 'scripts/test-sandbox.sh'
+      - '.github/workflows/sandbox-images.yml'
+  pull_request:
+    paths:   # same list as above (no YAML anchors: keep it portable)
+      - 'src/Sandbox.Runner/**'
+      - 'src/Contracts/**'
+      - 'sandbox-images/**'
+      - 'tests/hostile-submissions/**'
+      - 'src/Worker/Sandbox/**'
+      - 'tests/Worker.IntegrationTests/**'
+      - 'scripts/test-sandbox.sh'
+      - '.github/workflows/sandbox-images.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: sandbox-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test-push:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [algorithms]   # + database with Phase 5, one entry per sandbox-images/<kind>.Dockerfile
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5   # the suite runs through the worker's own SandboxRunner (dotnet test)
+        with: { dotnet-version: '10.0.x' }
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build (loaded into the local engine for the suite)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: sandbox-images/${{ matrix.kind }}.Dockerfile
+          load: true
+          tags: codebench-sandbox-${{ matrix.kind }}:test
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=codebench-sandbox-${{ matrix.kind }}
+          cache-from: type=gha,scope=sandbox-${{ matrix.kind }}
+          cache-to: type=gha,mode=max,scope=sandbox-${{ matrix.kind }}
+
+      - name: Hostile submission suite (SB-06)
+        run: ./scripts/test-sandbox.sh codebench-sandbox-${{ matrix.kind }}:test tests/hostile-submissions
+
+      - name: Push (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/codebench-sandbox-${KIND}"   # GHCR names are lowercase
+          docker tag "codebench-sandbox-${KIND}:test" "${image}:${GITHUB_SHA}"
+          docker tag "codebench-sandbox-${KIND}:test" "${image}:latest"
+          docker push --all-tags "$image"
+          {
+            echo "### codebench-sandbox-${KIND}"
+            echo "- ${image}:${GITHUB_SHA}"
+            echo "- ${image}:latest"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -22,10 +22,14 @@ $Baseline = @{
     # (empty) KD-01 closed 2026-11-19: template JWT issuing removed, Clerk validation in place.
 }
 
+# Paths: the script runs on Windows (PowerShell 5.1 / pwsh) and in CI on Linux (pwsh). Compare normalized
+# forward-slash paths (Norm) and match separators with [\\/] in regexes - never a literal backslash.
+function Norm([string]$path) { $path.Replace('\', '/') }
+
 function Get-SourceFiles([string]$path, [string]$filter = '*.cs') {
     if (-not (Test-Path $path)) { return @() }
     Get-ChildItem $path -Recurse -Filter $filter -File |
-        Where-Object { $_.FullName -notmatch '\\(bin|obj|node_modules|dist|Migrations)\\' }
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|node_modules|dist|Migrations)[\\/]' }
 }
 
 function Test-Baselined([string]$id, [string]$location) {
@@ -250,19 +254,32 @@ $placeholder = '(\$\{[A-Za-z0-9_]+\}|<[^<>]+>)'
 $sc01 += @(Find $appsettings "(?i)\b(password|pwd)\s*=\s*(?!$placeholder(;|`"|\s|$))[^;`"\s]")      # connection string: Password=...
 $sc01 += @(Find $appsettings "(?i)`"(password|pwd)`"\s*:\s*`"(?!$placeholder`")[^`"]+`"")          # JSON property: "Password": "..."
 $sc01 += @(Find $appsettings "://[^/:`"\s]+:(?!$placeholder@)[^@`"\s]+@")                          # URL credentials: nats://user:pass@host
-Report 'SC-01' 'No secret values in source (incl. committed appsettings)' $sc01
+# deploy/.env.ci is committed on purpose (nightly e2e, guide 06): every credential-like value is empty or an obvious
+# throwaway ("e2e-throwaway…"), and nothing secret-shaped appears in it at all.
+$envCi = Join-Path $root 'deploy/.env.ci'
+if (Test-Path $envCi) {
+    $sc01 += @(Find @(Get-Item -Force $envCi) $secretPattern)   # -Force: dot-files are hidden on Linux
+    $n = 0
+    foreach ($line in Get-Content $envCi) {
+        $n++
+        if ($line -cmatch '^\s*([A-Z0-9_]*(PASSWORD|SECRET|TOKEN|KEY)[A-Z0-9_]*)\s*=\s*([^#\s]*)') {
+            if ($Matches[3] -and $Matches[3] -notlike 'e2e-throwaway*') { $sc01 += "deploy/.env.ci:$n  $($Matches[1]) must be empty or e2e-throwaway-..." }
+        }
+    }
+}
+Report 'SC-01' 'No secret values in source (incl. committed appsettings and deploy/.env.ci)' $sc01
 
 Write-Host "`n== Frontend" -ForegroundColor White
 if (Test-Path $webSrc) {
     $ts = @(Get-SourceFiles $webSrc '*.ts') + @(Get-SourceFiles $webSrc '*.tsx')
     $ts = @($ts | Where-Object { $_.Name -notmatch '\.(test|spec)\.tsx?$' })
     Report 'FE-01' 'No explicit any' (Find $ts ':\s*any\b|as any\b|<any>')
-    Report 'FE-04' 'fetch only in lib/api.ts' (Find ($ts | Where-Object { $_.FullName -notmatch '\\lib\\api\.ts$' }) '\bfetch\(')
+    Report 'FE-04' 'fetch only in lib/api.ts' (Find ($ts | Where-Object { $_.FullName -notmatch '[\\/]lib[\\/]api\.ts$' }) '\bfetch\(')
     Report 'FE-05' 'import.meta.env only in config.ts' (Find ($ts | Where-Object { $_.Name -ne 'config.ts' }) 'import\.meta\.env')
     Report 'FE-06' 'No secret-looking config names in the web app' (Find $ts '(SECRET|PASSWORD|API_KEY)\b')
     # Raw palette colours bypass the tokens (incl. shadcn's text-white on destructive). Roles only.
     Report 'FE-11' 'Colour roles only (no raw Tailwind palette classes)' (Find $ts $rawPalette -CaseSensitive)
-    $stores = @($ts | Where-Object { $_.FullName -match '\\stores\\' })
+    $stores = @($ts | Where-Object { $_.FullName -match '[\\/]stores[\\/]' })
     Report 'FE-15' 'zustand stores hold no tokens or auth' (Find $stores 'getToken|\btoken\b|Authorization|useAuth')
     Report 'FE-15' 'zustand devtools only behind config.isDev' (Find ($ts | Where-Object { (Get-Content $_.FullName -Raw) -notmatch 'isDev' }) '\bdevtools\(')
     Report 'FE-17' 'lucide-react named imports only' (Find $ts "import\s+\*\s+as\s+\w+\s+from\s+['""]lucide-react['""]|from\s+['""]lucide-react/dynamic['""]|\bDynamicIcon\b")
@@ -314,7 +331,7 @@ if (Test-Path $brandDir) {
 
 if (Test-Path (Join-Path $marketingDir 'src')) {
     $site = @('*.astro', '*.ts', '*.mjs', '*.mdx', '*.css') | ForEach-Object { Get-SourceFiles (Join-Path $marketingDir 'src') $_ }
-    $site = @($site | Where-Object { $_.FullName -notmatch '\\content\\problems\\' })   # generated summaries
+    $site = @($site | Where-Object { $_.FullName -notmatch '[\\/]content[\\/]problems[\\/]' })   # generated summaries
     $siteConfig = @(Get-SourceFiles $marketingDir 'astro.config.*' | Where-Object { $_.DirectoryName -eq $marketingDir })
     Report 'FE-11' 'Marketing: colour roles only (no raw Tailwind palette classes)' (Find $site $rawPalette -CaseSensitive)
     Report 'FE-13' 'Marketing: no client framework (React, shadcn/ui, zustand, lucide-react)' (Find $site "from\s+['""](react|react-dom|@astrojs/react|zustand|lucide-react|@radix-ui/[^'""]+)['""]|client:(load|idle|visible|only|media)")
@@ -327,7 +344,7 @@ Write-Host "`n== Naming" -ForegroundColor White
 
 $testFiles = @(Get-SourceFiles (Join-Path $root 'tests'))
 $csFiles = @($srcFiles) + $testFiles
-function Rel($file) { $file.FullName.Substring($root.Length + 1) }
+function Rel($file) { Norm $file.FullName.Substring($root.Length + 1) }
 
 # Top-level type declarations start at column 0 (file-scoped namespaces); nested types are indented.
 $topLevelType = '(?m)^(?:(?:public|internal|file|static|sealed|abstract|partial|readonly)\s+)*(?:class|record(?:\s+struct|\s+class)?|interface|enum|struct)\s+(\w+)'
@@ -343,22 +360,22 @@ Report 'NM-01' 'One top-level type per file, named like the file' $nm01
 
 # NM-02 namespace = root namespace + folder path, file-scoped
 $nsRoots = [ordered]@{
-    'src\Web.Api' = 'Web.Api'; 'src\Contracts' = 'CodeBench.Contracts'; 'src\Worker' = 'CodeBench.Worker'
-    'src\Sandbox.Runner' = 'CodeBench.Sandbox.Runner'; 'tests\Web.Api.UnitTests' = 'Web.Api.UnitTests'
-    'tests\IntegrationTests' = 'IntegrationTests'; 'tests\ArchitectureTests' = 'ArchitectureTests'
-    'tests\Sandbox.Runner.UnitTests' = 'Sandbox.Runner.UnitTests'; 'tests\Worker.UnitTests' = 'Worker.UnitTests'
-    'tests\Worker.IntegrationTests' = 'Worker.IntegrationTests'
+    'src/Web.Api' = 'Web.Api'; 'src/Contracts' = 'CodeBench.Contracts'; 'src/Worker' = 'CodeBench.Worker'
+    'src/Sandbox.Runner' = 'CodeBench.Sandbox.Runner'; 'tests/Web.Api.UnitTests' = 'Web.Api.UnitTests'
+    'tests/IntegrationTests' = 'IntegrationTests'; 'tests/ArchitectureTests' = 'ArchitectureTests'
+    'tests/Sandbox.Runner.UnitTests' = 'Sandbox.Runner.UnitTests'; 'tests/Worker.UnitTests' = 'Worker.UnitTests'
+    'tests/Worker.IntegrationTests' = 'Worker.IntegrationTests'
 }
 $nm02 = foreach ($f in $csTyped) {
     $rel = Rel $f
-    $project = $nsRoots.Keys | Where-Object { $rel.StartsWith("$_\") } | Select-Object -First 1
+    $project = $nsRoots.Keys | Where-Object { $rel.StartsWith("$_/") } | Select-Object -First 1
     if (-not $project) { continue }
     $text = Get-Content $f.FullName -Raw
     if ($text -cmatch '(?m)^namespace\s+[\w.]+\s*(\{|$)') { "$rel  block-scoped namespace (use 'namespace X;')"; continue }
     if ($text -cnotmatch '(?m)^namespace\s+([\w.]+)\s*;') { continue }
     $actual = $Matches[1]
-    $folder = Split-Path $rel.Substring($project.Length + 1) -Parent
-    $expected = if ($folder) { "$($nsRoots[$project]).$($folder.Replace('\', '.'))" } else { $nsRoots[$project] }
+    $folder = Norm (Split-Path $rel.Substring($project.Length + 1) -Parent)
+    $expected = if ($folder) { "$($nsRoots[$project]).$($folder.Replace('/', '.'))" } else { $nsRoots[$project] }
     if ($actual -cne $expected) { "$rel  namespace $actual, expected $expected" }
 }
 Report 'NM-02' 'Namespace = root namespace + folder path (file-scoped)' $nm02
@@ -434,9 +451,9 @@ $integrationRoot = Join-Path $root 'tests\IntegrationTests'
 $nm10 = @()
 foreach ($f in ($testFiles | Where-Object { $_.Name -clike '*Tests.cs' })) {
     if (-not (Select-String -Path $f.FullName -Pattern '^\s*\[(Fact|Theory)\b' -CaseSensitive -Quiet)) { $nm10 += "$(Rel $f)  has no [Fact]/[Theory]" }
-    $projectRoot = @($unitRoot, $integrationRoot) | Where-Object { $f.FullName.StartsWith("$_\") } | Select-Object -First 1
+    $projectRoot = @($unitRoot, $integrationRoot) | Where-Object { (Norm $f.FullName).StartsWith((Norm $_) + '/') } | Select-Object -First 1
     if (-not $projectRoot) { continue }
-    $relDir = (Split-Path $f.FullName -Parent).Substring($projectRoot.Length).TrimStart([char]92)
+    $relDir = (Norm (Split-Path $f.FullName -Parent)).Substring((Norm $projectRoot).Length).TrimStart('/')
     $target = $f.BaseName -creplace 'Tests$', ''
     $featureDir = Join-Path $features $relDir
     $isFeature = $relDir -and (Test-Path $featureDir)
@@ -464,7 +481,7 @@ foreach ($mirror in $mirrors) {
     $srcRoot = Join-Path $root $mirror.Src
     if (-not (Test-Path $testRoot)) { continue }
     foreach ($f in (Get-ChildItem $testRoot -Recurse -File -Filter '*Tests.cs' | Where-Object { $_.FullName -notmatch '[\\/](bin|obj)[\\/]' })) {
-        $relDir = (Split-Path $f.FullName -Parent).Substring($testRoot.Length).TrimStart([char]92)
+        $relDir = (Norm (Split-Path $f.FullName -Parent)).Substring((Norm $testRoot).Length).TrimStart('/')
         $target = $f.BaseName -creplace 'Tests$', ''
         if (-not $relDir) { $nm10 += "$(Rel $f)  test classes sit in a folder that mirrors $($mirror.Src)"; continue }
         $srcDir = Join-Path $srcRoot $relDir
@@ -496,7 +513,7 @@ $nm12 = @()
 foreach ($dir in @('docs', 'scripts', 'deploy', 'sandbox-images', '.github', '.claude\skills', 'problems')) {
     $path = Join-Path $root $dir
     if (-not (Test-Path $path)) { continue }
-    foreach ($item in Get-ChildItem $path -Recurse -Force | Where-Object { $_.FullName -notmatch '\\docs\\designs(\\|$)' }) {
+    foreach ($item in Get-ChildItem $path -Recurse -Force | Where-Object { $_.FullName -notmatch '[\\/]docs[\\/]designs([\\/]|$)' }) {
         $name = $item.Name
         if ($wellKnown -ccontains $name) { continue }
         if (-not $item.PSIsContainer -and $name -cmatch '^([a-z0-9]+(-[a-z0-9]+)*)\.Dockerfile$') { continue }
@@ -526,7 +543,8 @@ Report 'XC-03' 'No sync-over-async' (Find $srcFiles '\.Result\b(?!\s*<)|\.Wait\(
 $xc07 = @()
 $attributes = Join-Path $root '.gitattributes'
 if (-not (Test-Path $attributes) -or -not (Select-String -Path $attributes -Pattern '^\*\s+text=auto\s+eol=lf' -Quiet)) { $xc07 += '.gitattributes  missing "* text=auto eol=lf"' }
-$xc07 += @(& git -C $root ls-files --eol 2>$null | Where-Object { $_ -match '^i/(crlf|mixed)\s' } | ForEach-Object { ($_ -split "`t", 2)[1] + '  stored with CRLF' })
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $xc07 += 'git not found - XC-07 needs git ls-files --eol' }
+else { $xc07 += @(& git -C $root ls-files --eol 2>$null | Where-Object { $_ -match '^i/(crlf|mixed)\s' } | ForEach-Object { ($_ -split "`t", 2)[1] + '  stored with CRLF' }) }
 Report 'XC-07' 'Line endings: LF in the repository and every checkout (.gitattributes)' $xc07
 
 Write-Host ''

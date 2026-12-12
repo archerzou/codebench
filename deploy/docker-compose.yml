@@ -44,7 +44,7 @@ services:
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
-      - --providers.docker.network=codebench_edge
+      - --providers.docker.network=${COMPOSE_PROJECT_NAME:-codebench}_edge   # follows the project (e2e runs as its own)
       - --entrypoints.web.address=:80
       - --api.dashboard=true
     ports: ["80:80"]
@@ -135,7 +135,8 @@ services:
       DOCKER_HOST: tcp://sandbox-daemon:2375
       Sandbox__Runtime: ${SANDBOX_RUNTIME:-runc}
       Sandbox__MaxParallel: ${SANDBOX_MAX_PARALLEL:-4}
-      Sandbox__Images__algorithms: ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${TAG:-latest}
+      # Own tag: sandbox images are pushed only when the runner changes (sandbox-images.yml), so the app TAG may not exist.
+      Sandbox__Images__algorithms: ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${SANDBOX_TAG:-latest}
       # Only graders that exist: the worker takes no job until every configured image is present (SandboxImages), so a
       # not-yet-built image (database grader = Phase 5) would stop all grading. Add Sandbox__Images__database with 5.x.
       Sandbox__Registry__Username: ${GHCR_USERNAME}

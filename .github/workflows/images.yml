@@ -1,0 +1,111 @@
+# Build plan 3.2 (guide 06): the four app images → GHCR, tagged with the commit SHA and :latest.
+#
+#   ghcr.io/<owner>/codebench-{api,worker,web,marketing}:<full sha>   pinned deploys / rollback (deploy/update.sh TAG=<sha>)
+#   ghcr.io/<owner>/codebench-{api,worker,web,marketing}:latest       what `docker compose pull` takes by default
+#
+# Gated on green CI: runs only after the `ci` workflow succeeded for a push to main (workflow_run), and builds exactly
+# the commit CI tested (head_sha) — not whatever main points at by the time this starts. Manual runs
+# (workflow_dispatch) build the selected ref and only push :<sha> unless it is main.
+# Sandbox images are separate (sandbox-images.yml, 3.3): they run the hostile suite before they are pushed.
+name: images
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-push:
+    # Only a successful CI run of a push to main (a PR run that happens to target main never publishes).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            context: .
+            file: src/Web.Api/Dockerfile
+          - name: worker
+            context: .
+            file: src/Worker/Dockerfile
+          - name: web
+            context: apps/web
+            file: apps/web/Dockerfile
+            build-contexts: |
+              design=docs/design
+          - name: marketing
+            context: apps/marketing
+            file: apps/marketing/Dockerfile
+            # Same additional contexts as compose (guide 04); problems/ is build-stage only (FE-13, RA-06).
+            build-contexts: |
+              design=docs/design
+              problems=problems
+    steps:
+      - id: ref
+        name: Commit, owner and tags
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ON_MAIN: ${{ github.event_name == 'workflow_run' || github.ref == 'refs/heads/main' }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR repository names must be lowercase
+          image="ghcr.io/${owner}/codebench-${{ matrix.name }}"
+          tags="${image}:${HEAD_SHA}"
+          if [ "$ON_MAIN" = "true" ]; then tags="${tags},${image}:latest"; fi
+          {
+            echo "sha=${HEAD_SHA}"
+            echo "image=${image}"
+            echo "tags=${tags}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-contexts: ${{ matrix.build-contexts }}
+          # Marketing bakes its public URLs in at build time; repository variables override the local-stack defaults.
+          build-args: |
+            SITE_URL=${{ vars.MARKETING_URL || 'http://codebench.localhost' }}
+            APP_URL=${{ vars.APP_URL || 'http://app.codebench.localhost' }}
+          push: true
+          tags: ${{ steps.ref.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.ref.outputs.sha }}
+            org.opencontainers.image.title=codebench-${{ matrix.name }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Summary
+        shell: bash
+        env:
+          TAGS: ${{ steps.ref.outputs.tags }}
+        run: |
+          echo "### codebench-${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
+          IFS=',' read -ra pushed <<< "$TAGS"
+          for tag in "${pushed[@]}"; do printf -- '- %s\n' "$tag" >> "$GITHUB_STEP_SUMMARY"; done
