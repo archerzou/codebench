@@ -24,8 +24,12 @@ public sealed class GetSubmissionTests(IntegrationTestWebAppFactory factory) : B
             db.SubmissionTestResults.AddRange(
                 SubmissionTestResult.Create(id, new SubmissionTestResultContent
                 {
-                    TestName = "200k elements", IsHidden = true, Passed = false, ElapsedMicros = 400,
-                    Message = HiddenSecret, DetailsJson = """{"input":"SECRET-ARGS"}"""
+                    TestName = "200k elements",
+                    IsHidden = true,
+                    Passed = false,
+                    ElapsedMicros = 400,
+                    Message = HiddenSecret,
+                    DetailsJson = """{"input":"SECRET-ARGS"}"""
                 }),
                 SubmissionTestResult.Create(id, new SubmissionTestResultContent { TestName = "Example", Passed = true, ElapsedMicros = 3 }));
             return await db.SaveChangesAsync();

@@ -1,7 +1,7 @@
 import { Play, Send } from 'lucide-react'
 import { Button } from '@/components/Button'
 import { Kbd } from '@/components/Kbd'
-import { isMac } from './shortcuts'
+import { isMac } from './useGradingShortcuts'
 import type { Grading } from './useGrading'
 
 type RunSubmitButtonsProps = {

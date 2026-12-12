@@ -73,12 +73,20 @@ public sealed class SubmissionPersistenceTests(IntegrationTestWebAppFactory fact
             write.Submissions.Add(submission);
             write.SubmissionTestResults.Add(SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent
             {
-                TestName = "Example", Passed = true, ElapsedMicros = 3, AllocatedBytes = 0
+                TestName = "Example",
+                Passed = true,
+                ElapsedMicros = 3,
+                AllocatedBytes = 0
             }));
             write.SubmissionTestResults.Add(SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent
             {
-                TestName = "200k elements", IsHidden = true, Passed = false, ElapsedMicros = 412, AllocatedBytes = 4096,
-                Message = "Over the allocation budget", DetailsJson = """{"budgetBytes":1024}"""
+                TestName = "200k elements",
+                IsHidden = true,
+                Passed = false,
+                ElapsedMicros = 412,
+                AllocatedBytes = 4096,
+                Message = "Over the allocation budget",
+                DetailsJson = """{"budgetBytes":1024}"""
             }));
             await write.SaveChangesAsync();
         }

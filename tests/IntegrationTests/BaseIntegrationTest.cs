@@ -2,9 +2,9 @@ using System.Net.Http.Headers;
 using IntegrationTests.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Web.Api.Database.Seeding;
 using Web.Api.Common;
 using Web.Api.Database;
+using Web.Api.Database.Seeding;
 using Web.Api.Features.Users;
 
 namespace IntegrationTests;

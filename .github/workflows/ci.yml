@@ -18,6 +18,9 @@ jobs:
         with: { dotnet-version: '10.0.x' }
       - run: dotnet restore CodeBench.slnx
       - run: dotnet build CodeBench.slnx -c Release --no-restore   # TreatWarningsAsErrors is on
+      # XC-07: .editorconfig formatting (LF, whitespace, using order) — the same bytes as on Windows (.gitattributes).
+      - name: Format check
+        run: dotnet format CodeBench.slnx --verify-no-changes --no-restore
       # Worker.IntegrationTests run real sandboxes (hardening flags, timeout, OOM) on the runner's Docker engine.
       - name: Build the algorithms sandbox image for the worker tests
         run: docker build -f sandbox-images/algorithms.Dockerfile -t codebench-sandbox-algorithms:dev .

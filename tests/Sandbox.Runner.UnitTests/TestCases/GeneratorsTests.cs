@@ -1,7 +1,7 @@
 using System.Text.Json;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
-namespace Sandbox.Runner.UnitTests.Tests;
+namespace Sandbox.Runner.UnitTests.TestCases;
 
 /// <summary>2.7.5 / 2.7.8: every generator is deterministic for a seed, respects its parameters, and rejects bad specs.</summary>
 public sealed class GeneratorsTests

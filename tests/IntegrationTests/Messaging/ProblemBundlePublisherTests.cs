@@ -138,9 +138,16 @@ public sealed class ProblemBundlePublisherTests(IntegrationTestWebAppFactory fac
     {
         var draft = Problem.CreateDraft(new ProblemContent
         {
-            Slug = $"draft-{Guid.NewGuid():N}"[..30], Title = "Draft", Track = Track.Algorithms, Difficulty = Difficulty.Easy,
-            GraderKind = GraderKind.Algorithms, IsFree = true, Signature = "public int F()", StatementMarkdown = "x",
-            StarterCode = "x", ReferenceSolution = "x"
+            Slug = $"draft-{Guid.NewGuid():N}"[..30],
+            Title = "Draft",
+            Track = Track.Algorithms,
+            Difficulty = Difficulty.Easy,
+            GraderKind = GraderKind.Algorithms,
+            IsFree = true,
+            Signature = "public int F()",
+            StatementMarkdown = "x",
+            StarterCode = "x",
+            ReferenceSolution = "x"
         }, Now);
         await WithDbAsync(db =>
         {

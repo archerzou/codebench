@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using CodeBench.Contracts;
 using CodeBench.Sandbox.Runner.Compilation;
 using CodeBench.Sandbox.Runner.Harness;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
 namespace CodeBench.Sandbox.Runner.Graders.Algorithms;
 
@@ -223,7 +223,7 @@ internal static class AlgorithmsGrader
 
     private static bool Fits(JsonElement value) => value.GetRawText().Length <= MaxDetailJsonLength;
 
-    private static string Preview(JsonElement value) => Text.Shorten(value.GetRawText(), 120);
+    private static string Preview(JsonElement value) => value.GetRawText().Shorten(120);
 
-    private static string Truncate(string text) => Text.Shorten(text, MaxMessageLength);
+    private static string Truncate(string text) => text.Shorten(MaxMessageLength);
 }

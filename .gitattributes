@@ -1,0 +1,14 @@
+# Line endings (XC-07): LF in the repository AND in every working copy, whatever core.autocrlf says. Linux CI, the
+# containers (shell entrypoints) and `dotnet format --verify-no-changes` then see exactly what Windows editors save;
+# .editorconfig asks editors for LF too.
+* text=auto eol=lf
+
+# Binary assets: never touched.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary

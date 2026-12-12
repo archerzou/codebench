@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace CodeBench.Sandbox.Runner.Tests;
+namespace CodeBench.Sandbox.Runner.TestCases;
 
 /// <summary>
 /// Seeded input generators for large tests (2.7.5, guide 09): an argument <c>{"$gen": name, …, "seed": n}</c> becomes

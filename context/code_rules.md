@@ -3,7 +3,7 @@
 **Purpose:** an enforceable rulebook for this codebase. Feed it to Claude Code (or any review tool) to
 audit changes, and use it yourself before opening a PR.
 
-**Version:** 1.12 · **Last updated:** 2026-12-10 · **Applies to:** CodeBench (.NET 10 API + Worker +
+**Version:** 1.13 · **Last updated:** 2026-12-12 · **Applies to:** CodeBench (.NET 10 API + Worker +
 Sandbox.Runner, React 19 + Vite + TS app, Astro site)
 
 **Companions:** `context/build_plan.md` (how to build it) · `context/progress_tracker.md` (where you are) ·
@@ -173,6 +173,22 @@ They communicate only through NATS and the records in `src/Contracts`.
 No catch-all classes (`ServiceCollectionExtensions`, `ApplicationBuilderExtensions`, `Helpers`, `Utils`) and no
 non-extension types in `Common/Extensions/`. No `Infrastructure` folder anywhere — in `src/` or `tests/` (AR-01
 vocabulary).
+
+**Placement map — Worker, runner, contracts** (decided 2026-12-12, structure review after Phase 2):
+
+| Project | Folder | Holds | Examples |
+|---|---|---|---|
+| `src/Worker` | `Messaging/` | NATS: job consumer, bundle cache, registration | `SubmissionConsumer`, `BundleCache`, `NatsExtensions` |
+| | `Sandbox/` | Docker: container definition + run, images, janitor, options, output parsing | `SandboxRunner`, `ImagePuller`, `SandboxImages`, `SandboxJanitor`, `RunnerOutput` |
+| | `Common/` | the worker's own primitives (it shares no code with the API) | `IDateTimeProvider`, `StartupRetry` |
+| `src/Sandbox.Runner` | `Harness/` | process entry: stdin → grader → nonce block; its helpers | `RunnerHost`, `StringExtensions` |
+| | `Compilation/` | Roslyn, allow-list, load contexts, finding the solution method | `SubmissionCompiler`, `SolutionMethod` |
+| | `TestCases/` | what a bundle's test case needs: arguments, generators, comparison | `ArgumentBinder`, `Generators`, `ResultComparer` |
+| | `Graders/{Kind}/` | one folder per grader kind | `Graders/Algorithms/AlgorithmsGrader` |
+| `src/Contracts` | root | wire records + names only (subjects, streams, buckets, verdicts, protocol) | `GradeRequested`, `Subjects`, `RunnerProtocol` |
+
+`TestCases/` (not `Tests/`): a source folder named like a test project is ambiguous next to `tests/`. Helpers are
+`{Thing}Extensions`, never `Text`/`Helpers` (renamed 2026-12-12).
 
 ---
 
@@ -987,6 +1003,16 @@ EF migrations, the model snapshot, and any generated API client. Change the sour
 
 ---
 
+### XC-07 🟡 One format: LF line endings, `dotnet format`-clean
+
+The repository stores LF only and `.gitattributes` (`* text=auto eol=lf`) checks out LF on every OS whatever
+`core.autocrlf` says; `.editorconfig` asks editors for LF. C# is formatted to `.editorconfig` (whitespace, using
+order) — `dotnet format --verify-no-changes` passes. Decided 2026-12-12: `end_of_line = crlf` for `*.cs` contradicted
+the LF repository, so Linux CI would have flagged every file.
+**Check:** `check-rules.ps1` XC-07 (attributes present, nothing stored with CRLF); CI `dotnet format --verify-no-changes`.
+
+---
+
 # Part 12 — Naming Rules (NM)
 
 One name per concept, spelled the same way in the file system, the code, the API, the database, the
@@ -1141,6 +1167,8 @@ resource (`/admin/problems/{id}/publish`). Route parameters and query parameters
 | Other unit test | `tests/Web.Api.UnitTests/{SrcPath}/{TypeName}Tests.cs` — the **full** path under `src/Web.Api` | `Database/Seeding/ProblemEnumsTests`, `Common/JsonTextTests` |
 | Integration (slice) | `tests/IntegrationTests/{Feature}/{UseCase}Tests.cs` | `CreateRunTests`, `GetSubmissionTests` |
 | Integration (cross-cutting) | `tests/IntegrationTests/{SrcPath}/{Concern}Tests.cs` | `Authentication/ClerkTokenValidationTests`, `Common/CorsTests`, `Database/SubmissionPersistenceTests` |
+| Worker / runner unit | `tests/{Worker,Sandbox.Runner}.UnitTests/{SrcPath}/{TypeName}Tests.cs` — one class per type | `Sandbox/ImagePullerTests`, `TestCases/ResultComparerTests` |
+| Worker integration | `tests/Worker.IntegrationTests/{SrcPath}/{Type or Concern}Tests.cs` | `Sandbox/SandboxRunnerTests`, `Sandbox/HostileSubmissionsTests` |
 | Architecture | `tests/ArchitectureTests/{Area}/{Topic}Tests.cs` | `BoundaryTests` |
 | Test helpers | no `Tests` suffix; project-wide in the base class, feature-wide next to the tests | `TestJwt`, `BaseIntegrationTest.WithDbAsync`, `Submissions/SubmissionsApi`, `Submissions/SubmissionTestData` |
 
@@ -1149,7 +1177,8 @@ One test class per use case, not one per feature — the same unit as the slice 
 **Check:** every `*Tests.cs` contains at least one test; in the unit and integration projects its folder must
 exist under `src/Web.Api` or `src/Web.Api/Features` (full relative path, so `Seeding/` or `Infrastructure/` fail);
 a unit test names a type in that folder or a slice + `Handler`/`Validator`; an integration test in a feature folder
-names a slice there (probe-tested 2026-12-06).
+names a slice there (probe-tested 2026-12-06). The Worker and runner test projects mirror `src/Worker` /
+`src/Sandbox.Runner` the same way; their unit tests name a type in that folder (added and probe-tested 2026-12-12).
 
 ---
 
@@ -1264,8 +1293,9 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 
 | Rule | Test |
 |---|---|
-| AR-02, AR-03 | `tests/ArchitectureTests/Layers/BoundaryTests.cs` + `scripts/rea-audit.ps1` RA-01/RA-02 (built DLL + `deps.json`) |
-| AR-04 | `scripts/rea-audit.ps1` RA-03 |
+| AR-02, AR-03 | `tests/ArchitectureTests/Layers/BoundaryTests.cs` (IL refs, the Worker's restore graph, only `ConnectionStrings:Nats`) + `scripts/rea-audit.ps1` RA-01 on the Worker's **publish** output (refs, `deps.json`, shipped DLLs, config-key literals, shipped appsettings) / RA-02 |
+| AR-04 | `scripts/rea-audit.ps1` RA-03 — the build output **and** the runner copied out of the sandbox image (refs, `deps.json`, every DLL in `/opt/runner`; the image holds no problems/YAML, ADR 0005) |
+| QY-04 over HTTP | `scripts/rea-audit.ps1` RA-07 — browse scenario, and a Run scenario on the live stack (grading profile): only visible tests, allowed fields only, no hidden fragments, no code echoed |
 | VS-02 (handlers/endpoints sealed) | `tests/ArchitectureTests/Layers/LayerTests.cs` |
 | QY-04, EP-04 (admin), EP-07, DM-07, TS-03 | integration tests (added per phase) |
 | SB-01..SB-06 | `tests/hostile-submissions/` via `scripts/test-sandbox.sh` (Phase 2) |
@@ -1275,8 +1305,10 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 ```powershell
 dotnet build CodeBench.slnx -c Release                    # zero warnings
 dotnet test CodeBench.slnx                                # all green (Docker running)
+dotnet format CodeBench.slnx --verify-no-changes          # XC-07 (CI runs it too)
 powershell -File scripts/check-rules.ps1                  # rulebook (source)
-powershell -File scripts/rea-audit.ps1                    # rulebook (shipped artefacts, REA) — RA-01..09, build plan Appendix D
+powershell -File scripts/rea-audit.ps1                    # rulebook (shipped artefacts, REA) — RA-01..09, build plan Appendix D; audits the build above
+                                                          # (RA-01 re-publishes the Worker from it with --no-build); -Build also builds + npm-builds first
 dotnet list package --vulnerable --include-transitive     # audit debt
 npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the app exists
 ```
@@ -1380,6 +1412,7 @@ npm --prefix apps/web run lint; npm --prefix apps/web test -- --run   # once the
 | 1.10 | 2026-12-10 | 2.9 worker: SB-03 — OOM kill is BudgetExceeded; `DOCKER_HOST` required, no default socket |
 | 1.11 | 2026-12-10 | PR #42 review: SB-01 CPU floor (`NanoCPUs` never 0); SB-02 `DOCKER_HOST` tcp-only; SB-03 time-boxed attach/start/kill/remove; MQ-03 worker publish retry with AckProgress + image-readiness gate; SB-03 managed `OutOfMemoryException` → `BudgetExceeded` (CI failure) |
 | 1.12 | 2026-12-10 | 2.10 hostile suite: SB-06 runs through the worker's `SandboxRunner`, reflection-based cases, message fragments, never-Accepted; `check-rules.ps1` SB-06 check |
+| 1.13 | 2026-12-12 | Structure review after Phase 2: AR-07 placement map for Worker / runner / contracts (`TestCases/`, `StringExtensions`); NM-10 covers the Worker and runner test projects (one class per type; check extended); XC-07 LF + `dotnet format` (`.gitattributes`, CI step) |
 
 > **Keeping this current:** when you accept a new trade-off, add it to *Known Deviations* with an exit
 > condition. When you add a rule, give it an ID, a severity, a *why*, and a check. A rule without an

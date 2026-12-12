@@ -1,7 +1,7 @@
 using System.Text.Json;
-using CodeBench.Sandbox.Runner.Tests;
+using CodeBench.Sandbox.Runner.TestCases;
 
-namespace Sandbox.Runner.UnitTests.Tests;
+namespace Sandbox.Runner.UnitTests.TestCases;
 
 /// <summary>2.7.4 / 2.7.8: every compare mode, matching and not matching (guide 09 table).</summary>
 public sealed class ResultComparerTests

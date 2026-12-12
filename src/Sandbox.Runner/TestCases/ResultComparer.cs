@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
-namespace CodeBench.Sandbox.Runner.Tests;
+namespace CodeBench.Sandbox.Runner.TestCases;
 
 /// <summary>
 /// Compares the returned value (serialised to JSON) with the expected JSON (2.7.4, guide 09):

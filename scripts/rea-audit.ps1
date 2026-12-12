@@ -23,6 +23,9 @@
     RA-09 marketing target (default http://codebench.localhost).
 .PARAMETER BrowserPath
     Chromium-family executable for REA's Playwright scenarios; default: Playwright's cache, then Chrome / Edge.
+.PARAMETER SandboxImage
+    RA-03 (image): the algorithms sandbox image whose runner is copied out and inspected (default
+    codebench-sandbox-algorithms:dev, scripts/load-sandbox-image.ps1). RA-07 (Run): the grading profile must be up.
 .PARAMETER UpdateBaseline
     After a green run, copy the evidence to artifacts/rea/baseline/ (used by RA-08 drift reports).
 
@@ -39,13 +42,17 @@ param(
     # RA-07 / RA-09: the running app (compose `--profile app`) and a Chromium-family browser for REA's scenarios.
     [string]$AppUrl = 'http://app.codebench.localhost',
     [string]$SiteUrl = 'http://codebench.localhost',
-    [string]$BrowserPath
+    [string]$BrowserPath,
+    # RA-03 (image): the sandbox image the worker runs (built by scripts/load-sandbox-image.ps1 / CI).
+    [string]$SandboxImage = 'codebench-sandbox-algorithms:dev'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $evidenceDir = Join-Path $root 'artifacts\rea'
 $baselineDir = Join-Path $evidenceDir 'baseline'
+# RA-01 audits what ships: `dotnet publish src/Worker` exactly as src/Worker/Dockerfile does it.
+$workerPublish = Join-Path $root 'artifacts\publish\worker'
 $failed = 0
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
@@ -214,6 +221,34 @@ function Get-BinPath([string]$project, [string]$assembly) {
     Join-Path $root "src\$project\bin\$Configuration\net10.0\$assembly"
 }
 
+# Configuration names of other components (API, web, payments) - never read by the worker (AR-02, SC-07).
+$WorkerForeignConfig = @('Database', 'Redis', 'Clerk', 'Paddle', 'Stripe', 'Outbox', 'Admin',
+    'ConnectionStrings:Database', 'ConnectionStrings:Redis')
+
+# Every leaf key path of a parsed JSON settings file, configuration-style (`Sandbox:Images:algorithms`).
+function Get-JsonKeyPaths($node, [string]$prefix) {
+    if ($node -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($property in $node.PSObject.Properties) {
+            $path = if ($prefix) { "${prefix}:$($property.Name)" } else { $property.Name }
+            $children = @(Get-JsonKeyPaths $property.Value $path)
+            if ($children.Count -eq 0) { $path } else { $children }
+        }
+    }
+}
+
+# A native command that may legitimately fail (a missing image is a skip, not an error). Under 'Stop', Windows
+# PowerShell 5.1 turns any stderr line of a redirected native command into a terminating NativeCommandError, so these
+# run with 'Continue' (as Invoke-Rea does) and the caller decides from the exit code.
+function Invoke-Native([scriptblock]$command) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & $command 2>$null
+        return [pscustomobject]@{ Output = @($output); ExitCode = $LASTEXITCODE; Text = (@($output) -join "`n").Trim() }
+    }
+    finally { $ErrorActionPreference = $previous }
+}
+
 # ---------------------------------------------------------------- preflight
 if (-not (Get-Command rea -ErrorAction SilentlyContinue)) {
     Write-Host 'FAIL REA    REA CLI not found - npm i -g rea-agents' -ForegroundColor Red
@@ -242,21 +277,57 @@ if ($Build) {
 New-Item -ItemType Directory -Force $evidenceDir | Out-Null
 Info 'REA' "rea $reaVersion - evidence in artifacts/rea/"
 
-# ---------------------------------------------------------------- RA-01 Worker has no database access
+# ---------------------------------------------------------------- RA-01 Worker has no database access (full)
 Write-Host "`n== Assembly boundaries"
-$id = 'RA-01'; $title = 'Worker DLL + deps.json carry no database access (AR-02)'
-$workerDll = Get-BinPath 'Worker' 'CodeBench.Worker.dll'
+$id = 'RA-01'; $title = 'Worker publish output: no database access; config keys only ConnectionStrings:Nats, Sandbox:*, OTEL_*, DOCKER_HOST (AR-02)'
+$workerDll = Join-Path $workerPublish 'CodeBench.Worker.dll'
+$workerBuild = Get-BinPath 'Worker' 'CodeBench.Worker.dll'
+if (Test-Path $workerBuild) {
+    # Always re-published from the CURRENT build (--no-build: the same files src/Worker/Dockerfile ships, no
+    # recompile), so `dotnet build` + this script never audits an older publish left in artifacts/.
+    if (Test-Path $workerPublish) { Remove-Item $workerPublish -Recurse -Force }
+    $publish = Invoke-Native { dotnet publish (Join-Path $root 'src\Worker') -c $Configuration --no-build -o $workerPublish -p:UseAppHost=false --nologo -v quiet }
+    if ($publish.ExitCode -ne 0) { Write-Host "FAIL BUILD  dotnet publish src/Worker --no-build failed: $($publish.Text)" -ForegroundColor Red; exit 1 }
+}
 if (Test-Path $workerDll) {
     $hits = @()
+    # 1. What the worker's IL references, its deps.json (transitive packages) and every assembly file that ships.
     $refs = Get-AssemblyReferences $workerDll 'RA-01-worker-refs.json'
     $hits += $refs | Where-Object { $_ -match $DbAccess } | ForEach-Object { "CodeBench.Worker.dll references $_" }
-    $libs = Get-DepsLibraries ([System.IO.Path]::ChangeExtension($workerDll, '.deps.json'))
+    $libs = Get-DepsLibraries (Join-Path $workerPublish 'CodeBench.Worker.deps.json')
+    if ($libs.Count -eq 0) { $hits += 'artifacts/publish/worker/CodeBench.Worker.deps.json missing or empty' }
     $hits += $libs | Where-Object { $_.Name -match $DbAccess } |
         ForEach-Object { "CodeBench.Worker.deps.json pulls $($_.Name) $($_.Version) ($($_.Type))" }
+    $shipped = @(Get-ChildItem $workerPublish -Recurse -File -Filter '*.dll' | ForEach-Object { $_.BaseName })
+    $hits += $shipped | Where-Object { $_ -match $DbAccess } | ForEach-Object { "publish output ships $_.dll" }
+
+    # 2. Config keys in the IL (ldstr literals). REA lists literals, not the call they feed, so the policy is on shape:
+    #    environment-style names only DOCKER_HOST / OTEL_*, key paths only under ConnectionStrings:Nats / Sandbox:,
+    #    and no name of another component's configuration at all.
+    $json = Invoke-Rea @('inspect-managed-members', $workerDll, '--filter-output', 'normalized_result.user_strings') 'RA-01-worker-literals.json'
+    $strings = $json.normalized_result.user_strings
+    if ($strings.state -ne 'complete') { $hits += "CodeBench.Worker.dll: literal inventory $($strings.state) - can't prove which keys it reads" }
+    $literals = @($strings.literals | ForEach-Object { $_.value })
+    $hits += $literals | Where-Object { $_ -cmatch '^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$' -and $_ -cne 'DOCKER_HOST' -and $_ -cnotmatch '^OTEL_' } |
+        ForEach-Object { "CodeBench.Worker.dll reads environment-style key '$_'" }
+    $hits += $literals | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9_]*(:[A-Za-z0-9_]+)+$' -and $_ -cnotmatch '^(ConnectionStrings:Nats$|Sandbox:)' } |
+        ForEach-Object { "CodeBench.Worker.dll has config key path '$_'" }
+    $hits += $literals | Where-Object { $WorkerForeignConfig -ccontains $_ } |
+        ForEach-Object { "CodeBench.Worker.dll names another component's configuration: '$_'" }
+
+    # 3. The settings files that ship with it: every key under an allowed root (Logging is the host's own).
+    foreach ($settings in Get-ChildItem $workerPublish -File -Filter 'appsettings*.json') {
+        $keys = @(Get-JsonKeyPaths ((Get-Content $settings.FullName -Raw) | ConvertFrom-Json) '')
+        $hits += $keys | Where-Object { $_ -cnotmatch '^(Logging(:|$)|DOCKER_HOST$|ConnectionStrings(:Nats)?$|Sandbox(:|$)|OTEL_)' } |
+            ForEach-Object { "$($settings.Name) configures '$_'" }
+    }
+
     Report $id $title $hits
-    Info $id ("{0} direct refs, {1} deps.json libraries" -f $refs.Count, $libs.Count)
+    $configLiterals = @($literals | Where-Object { $_ -ceq 'Nats' -or $_ -ceq 'Sandbox' -or $_ -ceq 'DOCKER_HOST' -or $_ -cmatch '^OTEL_' })
+    Info $id ("{0} direct refs, {1} deps.json libraries, {2} assemblies shipped; config literals: {3}" -f
+        $refs.Count, $libs.Count, $shipped.Count, (($configLiterals | Sort-Object -Unique) -join ', '))
 }
-else { Missing $id $title $workerDll }
+else { Missing $id $title $workerBuild }
 
 # ---------------------------------------------------------------- RA-02 Contracts is BCL-only
 $id = 'RA-02'; $title = 'Contracts DLL references the BCL only (AR-03)'
@@ -289,6 +360,54 @@ if (Test-Path $runnerDll) {
     Report $id $title $hits
 }
 else { Missing $id $title $runnerDll }
+
+# ---------------------------------------------------------------- RA-03 (image) the runner that actually ships
+$id = 'RA-03'; $title = "Runner copied out of $SandboxImage references only the allow-list; the image carries no problems (AR-04, ADR 0005)"
+$imageProbe = Invoke-Native { docker image inspect $SandboxImage }
+if ($imageProbe.ExitCode -eq 0) {
+    $hits = @()
+    $imageRunner = Join-Path $evidenceDir 'image-runner'
+    if (Test-Path $imageRunner) { Remove-Item $imageRunner -Recurse -Force }
+    # A stopped container is enough to read files: nothing in the image runs.
+    $cid = (Invoke-Native { docker create $SandboxImage }).Text
+    $listing = @()
+    if (-not $cid) { $hits += "${SandboxImage}: docker create failed" }
+    else {
+        try {
+            if ((Invoke-Native { docker cp "${cid}:/opt/runner" $imageRunner }).ExitCode -ne 0) { $hits += "${SandboxImage}: /opt/runner could not be copied out" }
+            # Through cmd: PowerShell 5.1 would re-encode the binary tar stream between two native commands.
+            $listing = @((Invoke-Native { cmd /c "docker export $cid | tar -tf -" }).Output | Where-Object { $_ })
+        }
+        finally { Invoke-Native { docker rm -f $cid } | Out-Null }
+    }
+
+    $imageDll = Join-Path $imageRunner 'CodeBench.Sandbox.Runner.dll'
+    if (Test-Path $imageDll) {
+        $refs = Get-AssemblyReferences $imageDll 'RA-03-image-runner-refs.json'
+        $hits += $refs | Where-Object { $_ -notmatch $RunnerAllowed } | ForEach-Object { "image CodeBench.Sandbox.Runner.dll references $_" }
+        $libs = Get-DepsLibraries (Join-Path $imageRunner 'CodeBench.Sandbox.Runner.deps.json')
+        $hits += $libs | Where-Object { $_.Type -eq 'package' -and $_.Name -notmatch $RunnerPackagesAllowed } |
+            ForEach-Object { "image CodeBench.Sandbox.Runner.deps.json pulls $($_.Name) $($_.Version)" }
+        $hits += $libs | Where-Object { $_.Name -match $DbAccess } | ForEach-Object { "image runner pulls $($_.Name) (database grader only, Phase 5)" }
+        # Every assembly file in /opt/runner, not only what the entry DLL references (satellite resources included).
+        $files = @(Get-ChildItem $imageRunner -Recurse -File -Filter '*.dll' | ForEach-Object { $_.BaseName -replace '\.resources$', '' })
+        $hits += $files | Where-Object { $_ -notmatch '^(CodeBench\.(Sandbox\.Runner|Contracts)|Microsoft\.CodeAnalysis(\..+)?)$' } |
+            Sort-Object -Unique | ForEach-Object { "image /opt/runner ships $_.dll" }
+    }
+    else { $hits += "${SandboxImage}: no /opt/runner/CodeBench.Sandbox.Runner.dll" }
+
+    # ADR 0005: the image holds the runtime and the runner only - problems and tests arrive per job on stdin.
+    if ($listing.Count -eq 0) { $hits += "${SandboxImage}: filesystem listing failed (docker export | tar)" }
+    $hits += $listing | Where-Object { $_ -match '(^|/)problems?/' -or $_ -match '\.ya?ml$' -or $_ -match '(^|/)(problem|bundle)[^/]*\.json$' } |
+        Select-Object -First 8 | ForEach-Object { "${SandboxImage} contains $_" }
+
+    Report $id $title $hits
+    $imageId = (Invoke-Native { docker image inspect $SandboxImage --format '{{.Id}}' }).Text
+    Info $id ("{0} ({1}): {2} refs, {3} assemblies in /opt/runner, {4} files in the image" -f
+        $SandboxImage, $imageId.Substring(7, 12), $refs.Count, $files.Count, $listing.Count)
+}
+elseif ($Ci) { Report $id $title @("image $SandboxImage not found - docker build -f sandbox-images/algorithms.Dockerfile -t $SandboxImage .") }
+else { Skip $id $title "image $SandboxImage not found - powershell -File scripts/load-sandbox-image.ps1" }
 
 # ---------------------------------------------------------------- RA-04 no secret literals in shipped DLLs
 $id = 'RA-04'; $title = 'No secret-shaped string literals in API / Worker DLLs (SC-01)'
@@ -460,6 +579,68 @@ else {
     $pageErrors = @($app.events.items | Where-Object { $_.kind -eq 'page-error' }).Count
     Info 'RA-07' ("{0} responses, {1} bodies checked against {2} hidden fragments; {3} page errors" -f
         @($app.events.items | Where-Object { $_.kind -eq 'response' }).Count, @($bodies | Where-Object { $_.State -eq 'captured' }).Count, @($material.secrets).Count, $pageErrors)
+
+    # ---- RA-07 (Run): the grading pipeline's answer, as the browser receives it
+    $tRun = 'Own-app Run scenario: Run -> graded result over HTTP; visible tests only, hidden data never exposed (QY-04)'
+    $grading = (Invoke-Native { docker ps -q --filter 'label=com.docker.compose.service=worker' --filter 'status=running' }).Text
+    if (-not $grading) {
+        $why = 'grading profile not running - docker compose ... --profile grading up -d; powershell -File scripts/load-sandbox-image.ps1'
+        if ($Ci) { Report 'RA-07' $tRun @($why) } else { Skip 'RA-07' $tRun $why }
+    }
+    else {
+        $runResult = Invoke-Scenario @{
+            browser     = @{ mode = 'launch'; executable_path = $browser }
+            start_url   = @{ url = "$AppUrl/problems/sum-of-evens"; query = @() }
+            environment = $viewport
+            actions     = @(
+                @{ step_id = 'editor-ready'; action = 'wait_for'; locator = @{ kind = 'css'; selector = '.monaco-editor' }; state = 'visible'; timeout_ms = 30000 },
+                # The starter code (fresh profile, no draft): compiles, throws -> a graded WrongAnswer with result rows.
+                @{ step_id = 'run'; action = 'click'; locator = @{ kind = 'css'; selector = 'button[aria-keyshortcuts^="Control+Enter"]:visible' }; timeout_ms = 10000 },
+                @{ step_id = 'graded'; action = 'wait_for'; locator = @{ kind = 'css'; selector = 'ul[aria-label="Test results"]' }; state = 'visible'; timeout_ms = 90000 }
+            )
+            capture     = @{ after_each_step = @('screenshot'); events = @('console', 'page-errors'); network = @{ response_body = $true } }
+        } 'RA-07-run-scenario'
+
+        $hits = @()
+        $hits += @($runResult.steps | Where-Object { $_.status -ne 'completed' } | ForEach-Object { "Run scenario step '$($_.step_id)' $($_.status)" })
+        $runSeq = @{}; foreach ($e in $runResult.events.items) { $runSeq[[int]$e.sequence] = $e }
+        $runBodies = @($runResult.events.items | Where-Object { $_.kind -eq 'network-content' -and $_.phase -eq 'response' -and $_.body.state -eq 'captured' } | ForEach-Object {
+            [pscustomobject]@{ Url = $runSeq[[int]$_.source_event_sequence].url.url; Media = $_.body.media_type; Text = ConvertFrom-Base64Text $_.body.content }
+        })
+        $created = @($runBodies | Where-Object { $_.Url -match '/runs$' })
+        $results = @($runBodies | Where-Object { $_.Url -match '/submissions/[0-9a-fA-F-]{36}$' -and $_.Media -match 'json' })
+        if ($created.Count -eq 0) { $hits += 'coverage: no captured POST /runs response - the scenario proves nothing' }
+        $final = @($results | Where-Object { ($_.Text | ConvertFrom-Json).status -eq 'graded' })
+        if ($final.Count -eq 0) { $hits += 'coverage: no graded GET /submissions/{id} response captured (worker / sandbox image?)' }
+
+        $visible = @($material.visibleTestNames | Where-Object { $_.slug -eq 'sum-of-evens' } | ForEach-Object { $_.name })
+        $allowedFields = 'name', 'hidden', 'passed', 'elapsedMicros', 'allocatedBytes', 'message', 'details'
+        foreach ($body in $runBodies) {
+            foreach ($secret in $material.secrets) {
+                if ($body.Text.Contains($secret.fragment)) { $hits += "$($body.Url): hidden material of '$($secret.slug)' ($($secret.kind))" }
+            }
+            if ($body.Text -match '"(reference|referenceSolution|reference_solution|code)"\s*:') { $hits += "$($body.Url): a reference / code field (QY-04, the code is never echoed)" }
+            if ($body.Text -match '"\$(gen|ref)"') { $hits += "$($body.Url): test-generator data (QY-04)" }
+        }
+        foreach ($body in $results) {
+            $submission = $body.Text | ConvertFrom-Json
+            foreach ($test in @($submission.tests)) {
+                $extra = @($test.PSObject.Properties.Name | Where-Object { $allowedFields -notcontains $_ })
+                if ($extra) { $hits += "$($body.Url): test '$($test.name)' exposes [$($extra -join ', ')]" }
+                if ($test.hidden) {
+                    # A Run never grades hidden tests; any hidden row must still be name/passed/timings/generic message only.
+                    if ($submission.kind -eq 'run') { $hits += "$($body.Url): a Run returned hidden test '$($test.name)'" }
+                    if ($test.message -and $test.message -ne 'Hidden test failed.') { $hits += "$($body.Url): hidden test '$($test.name)' has message '$($test.message)'" }
+                    if ($null -ne $test.details) { $hits += "$($body.Url): hidden test '$($test.name)' has details" }
+                }
+                elseif ($visible -notcontains $test.name) { $hits += "$($body.Url): test '$($test.name)' is not a visible test of sum-of-evens" }
+            }
+        }
+        Report 'RA-07' $tRun $hits
+        $last = if ($final) { $final[-1].Text | ConvertFrom-Json } else { $null }
+        Info 'RA-07' ("Run: {0} polls, verdict {1}, tests [{2}]" -f $results.Count,
+            $(if ($last) { $last.verdict } else { '-' }), $(if ($last) { (@($last.tests) | ForEach-Object { "$($_.name) $(if ($_.passed) { 'pass' } else { 'fail' }) $($_.elapsedMicros)us" }) -join '; ' } else { '' }))
+    }
 
     # ---- RA-09 (catalog + editor from the app scenario, home from a second scenario)
     $site = Invoke-Scenario @{

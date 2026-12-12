@@ -496,7 +496,7 @@ Run/Submit buttons (Ctrl/Cmd+Enter); results panel with `VerdictBadge` + `Budget
 
 Integration (Testcontainers Postgres **and** NATS `nats:2 -js`): submission + outbox row; publisher emits on
 `jobs.submissions.created`; fake `GradeCompleted` grades + updates progress (twice = idempotent); third
-in-flight → 400; anonymous Run on non-free → 401; foreign submission → 404. Arch: Worker still DB-free.
+in-flight → 409 `Submissions.TooManyInFlight` (api-contract; this line said 400); anonymous Run on non-free → 401; foreign submission → 404. Arch: Worker still DB-free.
 
 ### 2.13 REA audits of the grading pipeline  ·  Appendix D
 
@@ -505,7 +505,6 @@ in-flight → 400; anonymous Run on non-free → 401; foreign submission → 404
 | RA-01 (full) | `dotnet publish src/Worker -c Release` output | no `Npgsql*` / `Microsoft.EntityFrameworkCore*` / `Web.Api` in direct refs (`inspect-managed-artifact`) **or** `deps.json`; config keys read are only `ConnectionStrings:Nats`, `Sandbox:*`, `OTEL_*`, `DOCKER_HOST` (`inspect-managed-members` ldstr) |
 | RA-03 (full) | published `CodeBench.Sandbox.Runner.dll` (from the image) | refs ⊆ `System.*`, `CodeBench.Contracts`, `Microsoft.CodeAnalysis*` |
 | RA-07 (ext.) | own app: Run → result | `GET /submissions/{id}` hidden results expose only name/passed/timings/generic message |
-| RA-10 *(optional)* | hostile suite under WSL2/CI Linux | `rea capture-process` filesystem/exit observations match `expected.json` (REA process capture is Linux/macOS only) |
 
 > **Verify:** `--profile app --profile grading` up, image loaded: `sum-of-evens` reference → Accepted with
 > per-test µs and bytes; LINQ fails the 1 KB budget; `while(true)` → Timeout; hostile suite passes;
