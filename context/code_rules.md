@@ -1015,6 +1015,16 @@ the LF repository, so Linux CI would have flagged every file.
 
 ---
 
+### XC-08 🟠 Third-party GitHub Actions are pinned to commit SHAs
+
+`uses: docker/build-push-action@<40-hex sha>   # v6.19.2` — a tag can be moved to other code, a commit can't. GitHub's own
+`actions/*` may stay on major tags. Dependabot (`github-actions`) bumps the SHA and the version comment together; majors
+arrive one PR at a time. Repository settings that can't live in a workflow (ruleset `main`, Dependabot alerts) are files
+too: `.github/rulesets/main.json`, applied by `scripts/apply-repo-settings.ps1` (dry run unless `-Apply`).
+**Check:** `check-rules.ps1` XC-08 (probe-tested 2026-12-13).
+
+---
+
 # Part 12 — Naming Rules (NM)
 
 One name per concept, spelled the same way in the file system, the code, the API, the database, the

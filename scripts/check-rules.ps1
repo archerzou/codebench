@@ -554,6 +554,21 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $xc07 += 'git not fo
 else { $xc07 += @(& git -C $root ls-files --eol 2>$null | Where-Object { $_ -match '^i/(crlf|mixed)\s' } | ForEach-Object { ($_ -split "`t", 2)[1] + '  stored with CRLF' }) }
 Report 'XC-07' 'Line endings: LF in the repository and every checkout (.gitattributes)' $xc07
 
+# XC-08 third-party actions are pinned to a full commit SHA (`uses: owner/action@<40 hex>  # vX.Y.Z`); GitHub's own
+# actions/* may use major tags. Dependabot (github-actions) bumps SHA and comment together.
+$workflows = @(Get-ChildItem (Join-Path $root '.github/workflows/*') -File -Include '*.yml', '*.yaml' -ErrorAction SilentlyContinue)   # -Include needs a wildcard path
+$xc08 = @()
+foreach ($wf in $workflows) {
+    $n = 0
+    foreach ($line in Get-Content $wf.FullName) {
+        $n++
+        if ($line -match '^\s*-?\s*uses:\s*([^@\s]+)@(\S+)' -and $Matches[1] -notlike 'actions/*' -and $Matches[1] -notlike './*' -and $Matches[2] -notmatch '^[0-9a-f]{40}$') {
+            $xc08 += "$(Rel $wf):$n  $($Matches[1])@$($Matches[2]) - pin to a commit SHA"
+        }
+    }
+}
+Report 'XC-08' 'Third-party GitHub Actions pinned to commit SHAs' $xc08
+
 Write-Host ''
 if ($failed -gt 0) { Write-Host "$failed rule(s) failed." -ForegroundColor Red; exit 1 }
 Write-Host 'All checked rules pass.' -ForegroundColor Green

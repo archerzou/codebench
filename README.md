@@ -73,6 +73,18 @@ powershell -ExecutionPolicy Bypass -File scripts/load-sandbox-image.ps1  # build
                                                                          # into sandbox-daemon (after Sandbox.Runner changes)
 ```
 
+Deploy from GHCR (images built by `images.yml` / `sandbox-images.yml`, tagged with the full commit SHA):
+
+```powershell
+powershell -File deploy/update.ps1                    # latest   (bash: ./deploy/update.sh)
+powershell -File deploy/update.ps1 -Tag <commit-sha>  # pin       (./deploy/update.sh <commit-sha>)
+powershell -File deploy/update.ps1 -Previous          # roll back (./deploy/update.sh --previous)
+powershell -File deploy/update.ps1 -DryRun            # print the commands only
+```
+
+The app images are public; the sandbox image package is private, so the worker needs `GHCR_USERNAME` +
+`GHCR_READ_TOKEN` (a token with `read:packages` only) in `deploy/.env` — or make that package public.
+
 Details: [guide 08 → Clerk webhooks on a local machine](docs/guide/08-config-and-secrets.md#clerk-webhooks-on-a-local-machine-quick-tunnel).
 
 ## Status
