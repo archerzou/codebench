@@ -562,8 +562,15 @@ foreach ($wf in $workflows) {
     $n = 0
     foreach ($line in Get-Content $wf.FullName) {
         $n++
-        if ($line -match '^\s*-?\s*uses:\s*([^@\s]+)@(\S+)' -and $Matches[1] -notlike 'actions/*' -and $Matches[1] -notlike './*' -and $Matches[2] -notmatch '^[0-9a-f]{40}$') {
-            $xc08 += "$(Rel $wf):$n  $($Matches[1])@$($Matches[2]) - pin to a commit SHA"
+        if ($line -notmatch '^\s*-?\s*uses:\s*(.*)$') { continue }
+        # The YAML scalar: a balanced 'single' or "double" quoted value, else up to an inline comment.
+        $value = $Matches[1].Trim()
+        if ($value -match '^"([^"]*)"' -or $value -match "^'([^']*)'") { $value = $Matches[1] }
+        else { $value = ($value -replace '\s+#.*$', '').Trim() }
+        if ($value -notmatch '^([^@\s]+)@(\S+)$') { continue }   # ./local-action, docker://image
+        $action = $Matches[1]; $ref = $Matches[2]
+        if ($action -notlike 'actions/*' -and $ref -notmatch '^[0-9a-f]{40}$') {
+            $xc08 += "$(Rel $wf):$n  $action@$ref - pin to a commit SHA"
         }
     }
 }

@@ -45,7 +45,10 @@ Write-Host "Repository $Repository - $(if ($Apply) { 'APPLY' } else { 'dry run (
 # ---------------------------------------------------------------- ruleset "main"
 $list = Invoke-Gh @('api', "repos/$Repository/rulesets")
 if ($list.ExitCode -ne 0) { throw "Can't read rulesets: $($list.Text)" }
-$existing = @($list.Text | ConvertFrom-Json | Where-Object { $_.name -eq $desired.name })
+# Into a variable first: Windows PowerShell 5.1's ConvertFrom-Json emits a JSON array as ONE pipeline object, so
+# filtering it directly would pass the whole array (and `.id` would become "1 2" with two rulesets).
+$rulesets = ConvertFrom-Json -InputObject $list.Text
+$existing = @($rulesets | Where-Object { $_.name -eq $desired.name })
 $checks = ($desired.rules | Where-Object { $_.type -eq 'required_status_checks' }).parameters.required_status_checks.context -join ', '
 if ($existing.Count -gt 0) {
     Write-Host "ruleset '$($desired.name)' exists (id $($existing[0].id)) - would update it. Required checks: $checks"
