@@ -4,12 +4,15 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # Workflows (build plan 3.5): third-party actions are pinned to commit SHAs with a `# vX.Y.Z` comment (docker/*);
+  # Dependabot bumps the SHA and the comment together. GitHub's own actions/* stay on major tags.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+  # Dockerfiles, incl. sandbox-images/<kind>.Dockerfile (any file name containing "dockerfile" is picked up).
   - package-ecosystem: "docker"
-    directories: ["/src/Web.Api", "/src/Worker", "/apps/web", "/apps/marketing"]
+    directories: ["/src/Web.Api", "/src/Worker", "/apps/web", "/apps/marketing", "/sandbox-images"]
     schedule:
       interval: "weekly"
     ignore:
@@ -57,3 +60,17 @@ updates:
       # TypeScript 7: @astrojs/check's peer range is typescript ^5 || ^6. Lift when it includes ^7.
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
+  # Infrastructure images in the compose file (postgres, redis, nats, traefik, docker:dind, observability). Pinned majors
+  # matter here: postgres data directories don't survive a major upgrade without pg_upgrade, so majors come one at a time.
+  - package-ecosystem: "docker-compose"
+    directory: "/deploy"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+  # The Playwright smoke test (build plan 3.4).
+  - package-ecosystem: "npm"
+    directory: "/e2e"
+    schedule:
+      interval: "weekly"

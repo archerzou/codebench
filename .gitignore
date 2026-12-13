@@ -407,6 +407,8 @@ deploy/.env
 deploy/.env.*
 !deploy/.env.example
 !deploy/.env.ci
+# written by deploy/update.sh (what was deployed when; --previous reads it)
+deploy/deploy-history.log
 **/.env.local
 apps/marketing/.env
 # Generated from problems/*/problem.yaml before every build (summaries only, FE-13)
