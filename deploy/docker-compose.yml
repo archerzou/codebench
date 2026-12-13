@@ -199,7 +199,7 @@ services:
   # Grafana + Loki + Tempo + Prometheus + OTel Collector in one image (from the template).
   # Phase 4 may split this into the separate services listed in docs/guide/05.
   observability:
-    image: grafana/otel-lgtm:0.29.1
+    image: grafana/otel-lgtm:0.42.0
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
     volumes: [lgtmdata:/data]
