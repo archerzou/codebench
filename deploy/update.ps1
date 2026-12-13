@@ -85,11 +85,25 @@ $token = Get-EnvValue 'GHCR_READ_TOKEN'
 if ($token) {
     if ($DryRun) { Write-Host '+ docker login ghcr.io -u <GHCR_USERNAME> --password-stdin   (token from deploy/.env)' }
     else {
-        $previousPreference = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try { $token | & docker login ghcr.io -u (Get-EnvValue 'GHCR_USERNAME') --password-stdin *> $null }
-        finally { $ErrorActionPreference = $previousPreference }
-        if ($LASTEXITCODE -ne 0) { throw 'docker login ghcr.io failed - check GHCR_USERNAME / GHCR_READ_TOKEN' }
+        # Not `$token | docker login`: with a UTF-8 console, Windows PowerShell 5.1 / .NET Framework open the child's
+        # stdin with a BOM-emitting UTF-8 writer (written as soon as the stream is created), so the registry receives
+        # "<BOM>token" and answers "denied". Start docker with a BOM-free input encoding, then write the exact token.
+        $start = New-Object System.Diagnostics.ProcessStartInfo 'docker'
+        $start.Arguments = "login ghcr.io -u $(Get-EnvValue 'GHCR_USERNAME') --password-stdin"
+        $start.UseShellExecute = $false
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $savedEncoding = [Console]::InputEncoding
+        [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
+        try { $login = [System.Diagnostics.Process]::Start($start) }
+        finally { [Console]::InputEncoding = $savedEncoding }
+        $login.StandardInput.Write($token)
+        $login.StandardInput.Close()
+        $loginError = $login.StandardError.ReadToEnd()
+        [void]$login.StandardOutput.ReadToEnd()
+        $login.WaitForExit()
+        if ($login.ExitCode -ne 0) { throw "docker login ghcr.io failed - check GHCR_USERNAME / GHCR_READ_TOKEN ($($loginError.Trim()))" }
     }
 }
 $token = $null
@@ -121,8 +135,12 @@ Invoke-Step 'docker' @('image', 'prune', '-f')
 if (-not $DryRun) {
     $previousPreference = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { $revision = (& docker image inspect "ghcr.io/$owner/codebench-api:$Tag" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2>$null | Out-String).Trim() }
+    # Labels as JSON: Windows PowerShell 5.1 drops the inner double quotes of a native argument, which breaks a
+    # `{{ index .Config.Labels "…" }}` format string.
+    try { $labelsJson = (& docker image inspect "ghcr.io/$owner/codebench-api:$Tag" --format '{{json .Config.Labels}}' 2>$null | Out-String).Trim() }
     finally { $ErrorActionPreference = $previousPreference }
+    $revision = if ($labelsJson) { ($labelsJson | ConvertFrom-Json).'org.opencontainers.image.revision' } else { '' }
+    if (-not $revision -and $Tag -ne 'latest') { $revision = $Tag }   # a SHA tag is the revision
     if (-not $revision) { $revision = 'unknown' }
     $entry = '{0} tag={1} revision={2} sandbox_tag={3}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $Tag, $revision, $SandboxTag
     [IO.File]::AppendAllText($history, "$entry`n")

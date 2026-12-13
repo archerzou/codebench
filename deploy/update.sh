@@ -89,6 +89,7 @@ run docker image prune -f
 if ! $dry_run; then
   revision="$(docker image inspect "ghcr.io/${owner}/codebench-api:${TAG}" \
     --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' 2> /dev/null || true)"
+  if [ -z "$revision" ] && [ "$TAG" != latest ]; then revision="$TAG"; fi   # a SHA tag is the revision
   printf '%s tag=%s revision=%s sandbox_tag=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$TAG" "${revision:-unknown}" "$SANDBOX_TAG" >> "$history"
   echo "Deployed revision ${revision:-unknown}. Roll back with: ./deploy/update.sh --previous"
 fi
