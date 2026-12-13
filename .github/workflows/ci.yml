@@ -30,6 +30,16 @@ jobs:
         if: always()
         with: { name: dotnet-test-results, path: TestResults }
 
+  # Build plan 3.1: the rulebook's source checks (context/code_rules.md). Static — no build needed, so it's its own
+  # fast job. pwsh ships with ubuntu-latest; the script is path-separator agnostic (Windows PowerShell 5.1 and Linux pwsh).
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: check-rules.ps1
+        shell: pwsh
+        run: ./scripts/check-rules.ps1
+
   # Build plan 1.10 / FE-12: lint, type-check, test and build both frontends.
   # web:       eslint (zero warnings) → vitest → tsc -b + vite build
   # marketing: astro check → gen-problems + astro build + verify-dist (fails on any hidden-test / reference leak)

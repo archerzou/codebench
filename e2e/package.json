@@ -1,0 +1,17 @@
+{
+  "name": "codebench-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Playwright smoke tests against the full Compose stack (build plan 3.4, .github/workflows/e2e.yml).",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -401,10 +401,12 @@ FodyWeavers.xsd
 
 .idea/
 # ---------- CodeBench ----------
-# Secrets: only *.env.example files are committed
+# Secrets: only *.env.example files are committed — plus deploy/.env.ci, throwaway values for the nightly e2e run
+# (guide 06; check-rules SC-01 keeps it free of anything secret-shaped)
 deploy/.env
 deploy/.env.*
 !deploy/.env.example
+!deploy/.env.ci
 **/.env.local
 apps/marketing/.env
 # Generated from problems/*/problem.yaml before every build (summaries only, FE-13)

@@ -1,0 +1,193 @@
+# Build plan 3.2 (guide 06): the four app images → GHCR, tagged with the commit SHA; :latest is promoted separately.
+#
+#   ghcr.io/<owner>/codebench-{api,worker,web,marketing}:<full sha>   pinned deploys / rollback (deploy/update.sh TAG=<sha>)
+#   ghcr.io/<owner>/codebench-{api,worker,web,marketing}:latest       what `docker compose pull` takes by default
+#
+# Gated on green CI: runs only after the `ci` workflow succeeded for a push to main (workflow_run), and builds exactly
+# the commit CI tested (head_sha) — not whatever main points at by the time this starts. Manual runs
+# (workflow_dispatch) build the selected ref; :latest is only ever promoted from main.
+#
+# Two jobs, so builds of different commits can overlap without an older one winning :latest:
+#   build-push      parallel per image, pushes ONLY :<sha> (immutable, no ordering problem)
+#   promote-latest  one at a time (shared concurrency group); moves :latest of all four images together to the NEWEST
+#                   main commit whose four :<sha> images all exist, and only forward (the current :latest revision
+#                   must be an ancestor). GitHub keeps one pending run per group and may cancel an older pending one,
+#                   so each run re-derives the target instead of trusting its own commit — the last run converges.
+# Sandbox images are separate (sandbox-images.yml, 3.3): they run the hostile suite before they are pushed.
+name: images
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-push:
+    # Only a successful CI run of a push to main (a PR run that happens to target main never publishes).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: images-build-${{ github.event.workflow_run.head_sha || github.sha }}-${{ matrix.name }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: api
+            context: .
+            file: src/Web.Api/Dockerfile
+          - name: worker
+            context: .
+            file: src/Worker/Dockerfile
+          - name: web
+            context: apps/web
+            file: apps/web/Dockerfile
+            build-contexts: |
+              design=docs/design
+          - name: marketing
+            context: apps/marketing
+            file: apps/marketing/Dockerfile
+            # Same additional contexts as compose (guide 04); problems/ is build-stage only (FE-13, RA-06).
+            build-contexts: |
+              design=docs/design
+              problems=problems
+    steps:
+      - id: ref
+        name: Commit and image name
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"   # GHCR repository names must be lowercase
+          {
+            echo "sha=${HEAD_SHA}"
+            echo "image=ghcr.io/${owner}/codebench-${{ matrix.name }}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-contexts: ${{ matrix.build-contexts }}
+          # Marketing bakes its public URLs in at build time; repository variables override the local-stack defaults.
+          build-args: |
+            SITE_URL=${{ vars.MARKETING_URL || 'http://codebench.localhost' }}
+            APP_URL=${{ vars.APP_URL || 'http://app.codebench.localhost' }}
+          push: true
+          tags: ${{ steps.ref.outputs.image }}:${{ steps.ref.outputs.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.ref.outputs.sha }}
+            org.opencontainers.image.title=codebench-${{ matrix.name }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Summary
+        shell: bash
+        env:
+          PUSHED: ${{ steps.ref.outputs.image }}:${{ steps.ref.outputs.sha }}
+        run: |
+          {
+            echo "### codebench-${{ matrix.name }}"
+            echo "- ${PUSHED}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  promote-latest:
+    needs: build-push
+    # From main only (a manual run on another branch publishes :<sha> and stops here).
+    if: github.event_name == 'workflow_run' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: images-promote-latest
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0   # history for the "newest complete commit" walk and the ancestry check
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote :latest to the newest complete set (forward only)
+        shell: bash
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          THIS_RUN: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          names=(api worker web marketing)
+          creds=(--creds "${GHCR_USER}:${GHCR_TOKEN}")
+          exists() { skopeo inspect --raw "${creds[@]}" "docker://$1" > /dev/null 2>&1; }
+
+          # 1. Target: the newest main commit (first-parent, recent history) with ALL four :<sha> images pushed.
+          target=""
+          for sha in $(git rev-list --first-parent --max-count=50 origin/main); do
+            complete=true
+            for name in "${names[@]}"; do
+              exists "ghcr.io/${owner}/codebench-${name}:${sha}" || { complete=false; break; }
+            done
+            if $complete; then target="$sha"; break; fi
+          done
+          if [ -z "$target" ]; then
+            echo "::notice::No main commit has all four images yet (this run built ${THIS_RUN}); nothing to promote."
+            exit 0
+          fi
+
+          # 2. Forward only: where :latest points now (revision label of the api image; all four move together).
+          #    Fail closed: an existing :latest whose revision can't be read stops the job instead of being overwritten.
+          current=""
+          if exists "ghcr.io/${owner}/codebench-api:latest"; then
+            current="$(skopeo inspect "${creds[@]}" "docker://ghcr.io/${owner}/codebench-api:latest" \
+              | jq -r '.Labels["org.opencontainers.image.revision"] // empty')"
+            if [ -z "$current" ]; then
+              echo "::error::codebench-api:latest exists but its org.opencontainers.image.revision label can't be read; not promoting."
+              exit 1
+            fi
+          fi
+          if [ "$current" = "$target" ]; then
+            echo ":latest already at ${target}."
+            exit 0
+          fi
+          if [ -n "$current" ] && git cat-file -e "${current}^{commit}" 2>/dev/null \
+             && ! git merge-base --is-ancestor "$current" "$target"; then
+            echo "::notice:::latest is at ${current}, which ${target} does not descend from; leaving it."
+            exit 0
+          fi
+
+          # 3. Move all four tags (registry-side re-tag of the same manifests; nothing is rebuilt).
+          for name in "${names[@]}"; do
+            docker buildx imagetools create --tag "ghcr.io/${owner}/codebench-${name}:latest" \
+              "ghcr.io/${owner}/codebench-${name}:${target}"
+          done
+          {
+            echo "### :latest → ${target}"
+            echo "previous: ${current:-none}; this run built: ${THIS_RUN}"
+          } >> "$GITHUB_STEP_SUMMARY"
