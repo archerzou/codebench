@@ -1,0 +1,131 @@
+# Build plan 3.7.3 / Appendix D: the LIVE REA checks against a compose stack built from the checkout.
+#
+#   RA-07  own-app scenarios: no hidden data in any captured response; a Run graded over HTTP
+#   RA-09  screenshots of home, catalog, editor - on pull requests diffed against the last green main run
+#          (compare-web-screenshots --channelThreshold 8); images and diffs attached to the run
+#
+# Runs on pull requests and main pushes that touch the frontends (main runs provide the baseline). Needs the same
+# repository variables as e2e.yml (E2E_CLERK_PUBLISHABLE_KEY, E2E_CLERK_ISSUER); without them it reports a notice.
+name: rea-visual
+
+on:
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'docs/design/**'
+      - 'scripts/rea-audit.ps1'
+      - '.github/workflows/rea-visual.yml'
+  push:
+    branches: [main]
+    paths:   # same list as above (no YAML anchors: keep it portable)
+      - 'apps/**'
+      - 'docs/design/**'
+      - 'scripts/rea-audit.ps1'
+      - '.github/workflows/rea-visual.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read     # download the last main run's screenshots
+
+concurrency:
+  group: rea-visual-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE: docker compose -f deploy/docker-compose.yml --env-file deploy/.env.e2e --profile app --profile grading
+      REA_VERSION: 6.7.0
+      CLERK_PUBLISHABLE_KEY: ${{ vars.E2E_CLERK_PUBLISHABLE_KEY }}
+      CLERK_ISSUER: ${{ vars.E2E_CLERK_ISSUER }}
+    steps:
+      - id: config
+        name: Repository variables
+        run: |
+          if [ -z "$CLERK_PUBLISHABLE_KEY" ] || [ -z "$CLERK_ISSUER" ]; then
+            echo "::notice::Set E2E_CLERK_PUBLISHABLE_KEY and E2E_CLERK_ISSUER (repository variables) to run RA-07/RA-09 live."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/checkout@v5
+
+      - name: Start the stack (as e2e.yml)
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          cp deploy/.env.ci deploy/.env.e2e
+          { echo "CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY}"; echo "CLERK_ISSUER=${CLERK_ISSUER}"; } >> deploy/.env.e2e
+          set -a; . deploy/.env.e2e; set +a
+          image="ghcr.io/${GHCR_OWNER}/codebench-sandbox-algorithms:${SANDBOX_TAG}"
+          docker build -f sandbox-images/algorithms.Dockerfile -t "$image" .
+          $COMPOSE up -d sandbox-daemon
+          for _ in $(seq 1 60); do $COMPOSE exec -T sandbox-daemon docker version > /dev/null 2>&1 && break; sleep 2; done
+          docker save "$image" | $COMPOSE exec -T sandbox-daemon docker load
+          $COMPOSE up -d --build --wait --wait-timeout 600
+          curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://api.codebench.localhost/health
+
+      - if: steps.config.outputs.ready == 'true'
+        uses: actions/setup-node@v5
+        with: { node-version: 24 }
+
+      - name: REA, Chromium, marketing dependencies (hidden-fragment list)
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          npm install --global "rea-agents@${REA_VERSION}"
+          npx --yes playwright@1.66.0 install --with-deps chromium
+          npm ci --prefix apps/marketing
+
+      - name: RA-09 baseline - the last green main run
+        if: steps.config.outputs.ready == 'true' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow rea-visual --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ -n "$id" ] && gh run download "$id" --repo "$GITHUB_REPOSITORY" --name rea-visual --dir artifacts/rea-visual-baseline; then
+            # The artifact's layout depends on its files' common folder - find the one that holds visual/home.json.
+            shot="$(find artifacts/rea-visual-baseline -path '*/visual/home.json' | head -n 1)"
+            if [ -n "$shot" ]; then
+              echo "VISUAL_BASELINE=$(dirname "$(dirname "$shot")")" >> "$GITHUB_ENV"
+              echo "RA-09 baseline: rea-visual run $id"
+            else
+              echo "::notice::The main run's rea-visual artifact has no screenshots - captured, not diffed."
+            fi
+          else
+            echo "::notice::No rea-visual artifact from a green main run yet - screenshots are captured, not diffed."
+          fi
+
+      - name: rea-audit.ps1 -Ci -OnlyLive
+        if: steps.config.outputs.ready == 'true'
+        shell: pwsh
+        run: |
+          $baseline = if ($env:VISUAL_BASELINE) { @('-VisualBaseline', $env:VISUAL_BASELINE) } else { @() }
+          ./scripts/rea-audit.ps1 -Ci -OnlyLive @baseline
+
+      - name: Summary, compose logs
+        if: always() && steps.config.outputs.ready == 'true'
+        run: |
+          cat artifacts/rea/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+          mkdir -p artifacts/rea
+          $COMPOSE logs --no-color --timestamps > artifacts/rea/compose-logs.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.config.outputs.ready == 'true'
+        with:
+          name: rea-visual
+          path: |
+            artifacts/rea/visual
+            artifacts/rea/summary.md
+            artifacts/rea/RA-09-*-diff.json
+            artifacts/rea/compose-logs.txt
+            artifacts/rea-visual-baseline/**/visual
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Tear down
+        if: always() && steps.config.outputs.ready == 'true'
+        run: $COMPOSE down -v --remove-orphans || true

@@ -1308,6 +1308,7 @@ baseline entry must have a KD-xx row below, and is deleted when its exit conditi
 | AR-02, AR-03 | `tests/ArchitectureTests/Layers/BoundaryTests.cs` (IL refs, the Worker's restore graph, only `ConnectionStrings:Nats`) + `scripts/rea-audit.ps1` RA-01 on the Worker's **publish** output (refs, `deps.json`, shipped DLLs, config-key literals, shipped appsettings) / RA-02 |
 | AR-04 | `scripts/rea-audit.ps1` RA-03 — the build output **and** the runner copied out of the sandbox image (refs, `deps.json`, every DLL in `/opt/runner`; the image holds no problems/YAML, ADR 0005) |
 | QY-04 over HTTP | `scripts/rea-audit.ps1` RA-07 — browse scenario, and a Run scenario on the live stack (grading profile): only visible tests, allowed fields only, no hidden fragments, no code echoed |
+| CI (3.7) | `ci.yml` job `rea-audit`: `rea-audit.ps1 -Build -Ci -SkipLive -DriftBaseline <last green main artifact>` on ubuntu (REA pinned 6.7.0) — RA-01..06 fail the PR; RA-08 drift (members of API/Worker/Runner DLLs, web application graph) in the job summary. `rea-visual.yml` (PRs/main touching `apps/**`): stack up, `-Ci -OnlyLive -VisualBaseline <last main screenshots>` — RA-07 + RA-09 with a pixel diff (`--channelThreshold 8`); needs the `E2E_CLERK_*` repository variables |
 | VS-02 (handlers/endpoints sealed) | `tests/ArchitectureTests/Layers/LayerTests.cs` |
 | QY-04, EP-04 (admin), EP-07, DM-07, TS-03 | integration tests (added per phase) |
 | SB-01..SB-06 | `tests/hostile-submissions/` via `scripts/test-sandbox.sh` (Phase 2) |
