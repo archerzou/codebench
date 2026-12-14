@@ -4,6 +4,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # Testcontainers is built against a specific Docker.DotNet.Enhanced, and central transitive pinning hands it OUR
+      # version: bumping the Docker client alone broke CI (PR #50, MissingMethodException). Always one PR for both.
+      docker-client:
+        patterns: ["Docker.DotNet.Enhanced*", "Testcontainers*"]
   # Workflows (build plan 3.5): third-party actions are pinned to commit SHAs with a `# vX.Y.Z` comment (docker/*);
   # Dependabot bumps the SHA and the comment together. GitHub's own actions/* stay on major tags.
   - package-ecosystem: "github-actions"
