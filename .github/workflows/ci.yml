@@ -78,7 +78,9 @@ jobs:
       - name: rea-audit.ps1 -Build -Ci -SkipLive
         shell: pwsh
         run: |
-          $drift = if ($env:DRIFT_BASELINE) { @('-DriftBaseline', $env:DRIFT_BASELINE) } else { @() }
+          # Not `$x = if (..) {..} else { @() }`: that assigns $null, and splatting $null passes one positional argument.
+          $drift = @()
+          if ($env:DRIFT_BASELINE) { $drift = @('-DriftBaseline', $env:DRIFT_BASELINE) }
           ./scripts/rea-audit.ps1 -Build -Ci -SkipLive @drift
       - name: Summary
         if: always()

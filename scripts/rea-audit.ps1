@@ -49,9 +49,9 @@
     powershell -File scripts/rea-audit.ps1 -Build
     powershell -File scripts/rea-audit.ps1 -UpdateBaseline
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]   # a stray positional (e.g. a splatted $null) fails instead of binding
 param(
-    [string]$Configuration = 'Release',
+    [ValidateNotNullOrEmpty()][string]$Configuration = 'Release',
     [switch]$Build,
     [switch]$Ci,
     [switch]$UpdateBaseline,
