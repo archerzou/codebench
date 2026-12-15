@@ -71,7 +71,7 @@ jobs:
           curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://api.codebench.localhost/health
 
       - if: steps.config.outputs.ready == 'true'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with: { node-version: 24 }
 
       - name: REA, Chromium, marketing dependencies (hidden-fragment list)
