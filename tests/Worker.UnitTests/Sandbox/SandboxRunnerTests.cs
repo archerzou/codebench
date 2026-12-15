@@ -148,4 +148,28 @@ public sealed class SandboxRunnerTests
         await containers.Received(1).RemoveContainerAsync("c1", Arg.Any<ContainerRemoveParameters>(), Arg.Any<CancellationToken>());
         await containers.DidNotReceiveWithAnyArgs().StartContainerAsync(default!, default!, default);
     }
+
+    [Fact]
+    public async Task OomKillConfirmedAsync_Should_BeTrue_When_TheDaemonSetsTheOomFlagAfterTheExit()
+    {
+        (SandboxRunner runner, IContainerOperations containers) = MockedRunner();
+        containers.InspectContainerAsync("c1", Arg.Any<CancellationToken>())
+            .Returns(Inspected(oomKilled: false), Inspected(oomKilled: true));
+
+        (await runner.OomKillConfirmedAsync("c1", TimeSpan.FromSeconds(5), CancellationToken.None)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task OomKillConfirmedAsync_Should_BeFalse_When_TheFlagNeverComes()
+    {
+        // Exit 137 without the kernel's flag, e.g. learner code calling Environment.Exit(137): stays InternalError.
+        (SandboxRunner runner, IContainerOperations containers) = MockedRunner();
+        containers.InspectContainerAsync("c1", Arg.Any<CancellationToken>()).Returns(Inspected(oomKilled: false));
+
+        (await runner.OomKillConfirmedAsync("c1", TimeSpan.FromMilliseconds(700), CancellationToken.None)).ShouldBeFalse();
+        await containers.ReceivedWithAnyArgs().InspectContainerAsync(default!, default);
+    }
+
+    private static ContainerInspectResponse Inspected(bool oomKilled) =>
+        new() { State = new State { OOMKilled = oomKilled, ExitCode = 137 } };
 }

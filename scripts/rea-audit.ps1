@@ -11,7 +11,12 @@
 
     Only ever point this at CodeBench artefacts (ADR 0006).
 
-    Windows PowerShell 5.1 and pwsh compatible.
+    Windows PowerShell 5.1 and pwsh (Windows and Linux - CI runs it on ubuntu) compatible.
+
+    CI (build plan 3.7): ci.yml `rea-audit` runs -Build -Ci -SkipLive -DriftBaseline <last main artifact>;
+    rea-visual.yml runs -OnlyLive -VisualBaseline <last main screenshots> against a compose stack.
+    artifacts/rea/summary.md collects the results for $GITHUB_STEP_SUMMARY; artifacts/rea/drift-inputs/ holds the
+    shipped DLLs the next run's RA-08 compares against.
 
 .PARAMETER Build
     Run `dotnet build CodeBench.slnx -c <Configuration>` first.
@@ -28,14 +33,25 @@
     codebench-sandbox-algorithms:dev, scripts/load-sandbox-image.ps1). RA-07 (Run): the grading profile must be up.
 .PARAMETER UpdateBaseline
     After a green run, copy the evidence to artifacts/rea/baseline/ (used by RA-08 drift reports).
+.PARAMETER SkipLive
+    Skip RA-07 / RA-09 (no running app) - reported as skip even with -Ci. The static checks still run.
+.PARAMETER OnlyLive
+    Run only RA-07 / RA-09 (+ the visual diff) against the running app; with -Ci an unreachable app fails.
+.PARAMETER DriftBaseline
+    A previous artifacts/rea folder (e.g. the last main run's `rea-audit` artifact). RA-08 then compares the API,
+    Worker and Runner DLLs (compare-managed-members) and the web application graph (compare-application-versions).
+    Informational: drift never fails the run.
+.PARAMETER VisualBaseline
+    A previous artifacts/rea folder with visual/*.json screenshots. RA-09 then diffs each page
+    (compare-web-screenshots --channelThreshold 8). Informational.
 
 .EXAMPLE
     powershell -File scripts/rea-audit.ps1 -Build
     powershell -File scripts/rea-audit.ps1 -UpdateBaseline
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]   # a stray positional (e.g. a splatted $null) fails instead of binding
 param(
-    [string]$Configuration = 'Release',
+    [ValidateNotNullOrEmpty()][string]$Configuration = 'Release',
     [switch]$Build,
     [switch]$Ci,
     [switch]$UpdateBaseline,
@@ -44,17 +60,26 @@ param(
     [string]$SiteUrl = 'http://codebench.localhost',
     [string]$BrowserPath,
     # RA-03 (image): the sandbox image the worker runs (built by scripts/load-sandbox-image.ps1 / CI).
-    [string]$SandboxImage = 'codebench-sandbox-algorithms:dev'
+    [string]$SandboxImage = 'codebench-sandbox-algorithms:dev',
+    [switch]$SkipLive,
+    [switch]$OnlyLive,
+    [string]$DriftBaseline,
+    [string]$VisualBaseline
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$evidenceDir = Join-Path $root 'artifacts\rea'
+$evidenceDir = Join-Path $root 'artifacts/rea'
 $baselineDir = Join-Path $evidenceDir 'baseline'
 # RA-01 audits what ships: `dotnet publish src/Worker` exactly as src/Worker/Dockerfile does it.
-$workerPublish = Join-Path $root 'artifacts\publish\worker'
+$workerPublish = Join-Path $root 'artifacts/publish/worker'
 $failed = 0
 $utf8 = New-Object System.Text.UTF8Encoding $false
+$onWindows = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows   # $IsWindows doesn't exist in Windows PowerShell 5.1
+$driftInputs = Join-Path $evidenceDir 'drift-inputs'
+$summary = New-Object System.Collections.Generic.List[string]          # check rows for artifacts/rea/summary.md
+$details = New-Object System.Collections.Generic.List[string]          # drift / visual-diff sections after the table
+if ($SkipLive -and $OnlyLive) { throw '-SkipLive and -OnlyLive exclude each other' }
 
 # Accepted deviations: rule id -> list of hit prefixes (each needs a KD-xx row in code_rules.md).
 $Baseline = @{}
@@ -83,26 +108,32 @@ function Report([string]$id, [string]$title, $hits) {
         Write-Host ("FAIL {0,-6} {1}" -f $id, $title) -ForegroundColor Red
         $real | Select-Object -First 8 | ForEach-Object { Write-Host "       $_" }
         $script:failed++
+        $script:summary.Add("| :x: FAIL | $id | $title |")
+        $real | Select-Object -First 8 | ForEach-Object { $script:summary.Add("| | | ``$_`` |") }
     }
     elseif ($based.Count -gt 0) {
         Write-Host ("base {0,-6} {1} ({2} accepted)" -f $id, $title, $based.Count) -ForegroundColor Yellow
+        $script:summary.Add("| base | $id | $title ($($based.Count) accepted) |")
     }
     else {
         Write-Host ("ok   {0,-6} {1}" -f $id, $title) -ForegroundColor Green
+        $script:summary.Add("| ok | $id | $title |")
     }
 }
 
 function Skip([string]$id, [string]$title, [string]$why) {
     Write-Host ("skip {0,-6} {1} ({2})" -f $id, $title, $why) -ForegroundColor DarkGray
+    $script:summary.Add("| skip | $id | $title - $why |")
 }
 
 function Info([string]$id, [string]$text) {
     Write-Host ("info {0,-6} {1}" -f $id, $text) -ForegroundColor Cyan
+    $script:summary.Add("| info | $id | $text |")
 }
 
 # A missing artefact for an active check: skip locally, fail in CI.
 function Missing([string]$id, [string]$title, [string]$path) {
-    $rel = $path.Replace($root + '\', '')
+    $rel = $path.Substring([Math]::Min($root.Length + 1, $path.Length)).Replace('\', '/')
     if ($Ci) { Report $id $title @("artefact missing: $rel") }
     else { Skip $id $title "not built: $rel - run with -Build" }
 }
@@ -159,8 +190,8 @@ function Find-Secrets([string]$text, [string]$where) {
 # Hidden material from every problems/*.yaml (reference lines, hidden-test values, schema/seed/plan data, hidden and
 # visible test names) - one implementation, shared with the marketing build guard (apps/marketing/scripts).
 function Get-HiddenMaterial {
-    $script = Join-Path $root 'apps\marketing\scripts\hidden-fragments.mjs'
-    if (-not (Test-Path (Join-Path $root 'apps\marketing\node_modules\yaml'))) {
+    $script = Join-Path $root 'apps/marketing/scripts/hidden-fragments.mjs'
+    if (-not (Test-Path (Join-Path $root 'apps/marketing/node_modules/yaml'))) {
         throw 'apps/marketing dependencies missing - run npm ci in apps/marketing (hidden-fragments.mjs needs yaml)'
     }
     $raw = & node $script (Join-Path $root 'problems') | Out-String
@@ -172,15 +203,34 @@ function Get-HiddenMaterial {
 function Find-Browser {
     if ($BrowserPath) { if (Test-Path $BrowserPath) { return $BrowserPath } else { throw "-BrowserPath not found: $BrowserPath" } }
     $candidates = @()
-    $playwright = Join-Path $env:LOCALAPPDATA 'ms-playwright'
-    if (Test-Path $playwright) {
-        $candidates += Get-ChildItem $playwright -Directory -Filter 'chromium-*' | Sort-Object Name -Descending |
-            ForEach-Object { Join-Path $_.FullName 'chrome-win64\chrome.exe' }
+    if ($onWindows) {
+        $playwright = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'ms-playwright' } else { '' }
+        if ($playwright -and (Test-Path $playwright)) {
+            $candidates += Get-ChildItem $playwright -Directory -Filter 'chromium-*' | Sort-Object Name -Descending |
+                ForEach-Object { Join-Path $_.FullName 'chrome-win64\chrome.exe' }
+        }
+        $candidates += "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
     }
-    $candidates += "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-        "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
-        "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
+    else {
+        # Linux (CI): `npx playwright install chromium` puts it under ~/.cache/ms-playwright; else a system Chrome.
+        $playwright = Join-Path $HOME '.cache/ms-playwright'
+        if (Test-Path $playwright) {
+            # chrome-linux64 = Chrome-for-Testing builds (like chrome-win64 on Windows); chrome-linux = older Playwright.
+            $candidates += Get-ChildItem $playwright -Directory -Filter 'chromium-*' | Sort-Object Name -Descending |
+                ForEach-Object { (Join-Path $_.FullName 'chrome-linux64/chrome'), (Join-Path $_.FullName 'chrome-linux/chrome') }
+        }
+        $candidates += '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'
+    }
     return $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+}
+
+# A shell pipeline between two native commands, as bytes (PowerShell 5.1 would re-encode the stream in between):
+# cmd on Windows, sh elsewhere. Callers pass only values they built themselves (image ids, repo paths).
+function Invoke-ShellPipeline([string]$pipeline) {
+    if ($onWindows) { return Invoke-Native { cmd /c $pipeline } }
+    return Invoke-Native { sh -c $pipeline }
 }
 
 function Test-Reachable([string]$url) {
@@ -218,7 +268,7 @@ function Get-DepsLibraries([string]$depsJson) {
 }
 
 function Get-BinPath([string]$project, [string]$assembly) {
-    Join-Path $root "src\$project\bin\$Configuration\net10.0\$assembly"
+    Join-Path $root "src/$project/bin/$Configuration/net10.0/$assembly"
 }
 
 # Configuration names of other components (API, web, payments) - never read by the worker (AR-02, SC-07).
@@ -261,7 +311,7 @@ if ($Build) {
     & dotnet build (Join-Path $root 'CodeBench.slnx') -c $Configuration --nologo -v quiet
     if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL BUILD  dotnet build failed' -ForegroundColor Red; exit 1 }
     foreach ($app in 'web', 'marketing') {
-        $appDir = Join-Path $root "apps\$app"
+        $appDir = Join-Path $root "apps/$app"
         if (-not (Test-Path (Join-Path $appDir 'package.json'))) { continue }
         Write-Host "== npm run build ($app)"
         Push-Location $appDir
@@ -277,6 +327,9 @@ if ($Build) {
 New-Item -ItemType Directory -Force $evidenceDir | Out-Null
 Info 'REA' "rea $reaVersion - evidence in artifacts/rea/"
 
+# Static checks RA-01..RA-06 (what we ship) - skipped with -OnlyLive.
+if (-not $OnlyLive) {
+
 # ---------------------------------------------------------------- RA-01 Worker has no database access (full)
 Write-Host "`n== Assembly boundaries"
 $id = 'RA-01'; $title = 'Worker publish output: no database access; config keys only ConnectionStrings:Nats, Sandbox:*, OTEL_*, DOCKER_HOST (AR-02)'
@@ -286,7 +339,7 @@ if (Test-Path $workerBuild) {
     # Always re-published from the CURRENT build (--no-build: the same files src/Worker/Dockerfile ships, no
     # recompile), so `dotnet build` + this script never audits an older publish left in artifacts/.
     if (Test-Path $workerPublish) { Remove-Item $workerPublish -Recurse -Force }
-    $publish = Invoke-Native { dotnet publish (Join-Path $root 'src\Worker') -c $Configuration --no-build -o $workerPublish -p:UseAppHost=false --nologo -v quiet }
+    $publish = Invoke-Native { dotnet publish (Join-Path $root 'src/Worker') -c $Configuration --no-build -o $workerPublish -p:UseAppHost=false --nologo -v quiet }
     if ($publish.ExitCode -ne 0) { Write-Host "FAIL BUILD  dotnet publish src/Worker --no-build failed: $($publish.Text)" -ForegroundColor Red; exit 1 }
 }
 if (Test-Path $workerDll) {
@@ -375,8 +428,18 @@ if ($imageProbe.ExitCode -eq 0) {
     else {
         try {
             if ((Invoke-Native { docker cp "${cid}:/opt/runner" $imageRunner }).ExitCode -ne 0) { $hits += "${SandboxImage}: /opt/runner could not be copied out" }
-            # Through cmd: PowerShell 5.1 would re-encode the binary tar stream between two native commands.
-            $listing = @((Invoke-Native { cmd /c "docker export $cid | tar -tf -" }).Output | Where-Object { $_ })
+            # Through a file, not `docker export | tar -tf -`: a pipeline's status is tar's alone, so an export that died
+            # half-way would still list a prefix and pass. Each step's exit code is checked; any failure = no listing.
+            $exportTar = Join-Path ([System.IO.Path]::GetTempPath()) "rea-ra03-$cid.tar"
+            try {
+                if ((Invoke-Native { docker export -o $exportTar $cid }).ExitCode -ne 0) { $hits += "${SandboxImage}: docker export failed" }
+                else {
+                    $tarList = Invoke-Native { tar -tf $exportTar }
+                    if ($tarList.ExitCode -ne 0) { $hits += "${SandboxImage}: tar could not list the export" }
+                    else { $listing = @($tarList.Output | Where-Object { $_ }) }
+                }
+            }
+            finally { if (Test-Path $exportTar) { Remove-Item $exportTar -Force } }
         }
         finally { Invoke-Native { docker rm -f $cid } | Out-Null }
     }
@@ -397,7 +460,7 @@ if ($imageProbe.ExitCode -eq 0) {
     else { $hits += "${SandboxImage}: no /opt/runner/CodeBench.Sandbox.Runner.dll" }
 
     # ADR 0005: the image holds the runtime and the runner only - problems and tests arrive per job on stdin.
-    if ($listing.Count -eq 0) { $hits += "${SandboxImage}: filesystem listing failed (docker export | tar)" }
+    if ($listing.Count -eq 0) { $hits += "${SandboxImage}: filesystem listing failed (docker export, tar -tf)" }
     $hits += $listing | Where-Object { $_ -match '(^|/)problems?/' -or $_ -match '\.ya?ml$' -or $_ -match '(^|/)(problem|bundle)[^/]*\.json$' } |
         Select-Object -First 8 | ForEach-Object { "${SandboxImage} contains $_" }
 
@@ -435,14 +498,13 @@ else { foreach ($dll in $dlls | Where-Object { -not (Test-Path $_.Path) }) { Mis
 # ---------------------------------------------------------------- RA-05 web bundle
 Write-Host "`n== Shipped bundles"
 $id = 'RA-05'; $title = 'Web bundle: no secrets / source maps / baked pk_ / devtools; routes = routes.tsx; admin lazy-only'
-$webDist = Join-Path $root 'apps\web\dist'
+$webDist = Join-Path $root 'apps/web/dist'
 if (Test-Path (Join-Path $webDist 'index.html')) {
     $hits = @()
     # REA's static application graph: modules, lazy chunks, workers, and which chunk exports what. The semantic
     # graph is capped - only the module graph is used - which halves the run time.
     $analysis = Invoke-Rea @('analyze-javascript-application', $webDist, '--artifact-format', 'directory',
-        '--max-semantic-nodes', '2000', '--max-semantic-unknowns', '2000',
-        '--filter-output', 'normalized_result.graph,normalized_result.summary,normalized_result.limitations') 'RA-05-web-graph.json'
+        '--max-semantic-nodes', '2000', '--max-semantic-unknowns', '2000') 'RA-05-web-graph.json'   # full Evidence: RA-08 diffs it
     $graph = $analysis.normalized_result.graph
 
     $indexHtml = [IO.File]::ReadAllText((Join-Path $webDist 'index.html'))
@@ -471,7 +533,7 @@ if (Test-Path (Join-Path $webDist 'index.html')) {
         if ($text.Contains('__REDUX_DEVTOOLS_EXTENSION__')) { $hits += "${rel}: zustand devtools in a production build (FE-15)" }
     }
     # Every route declared in routes.tsx must be in the shipped router (catches a stale or mismatched build).
-    $routesFile = Join-Path $root 'apps\web\src\routes.tsx'
+    $routesFile = Join-Path $root 'apps/web/src/routes.tsx'
     $routes = @([regex]::Matches([IO.File]::ReadAllText($routesFile), "path:\s*['""``]([^'""``]+)['""``]") | ForEach-Object { $_.Groups[1].Value })
     $bundle = $jsText.ToString()
     foreach ($route in $routes) {
@@ -486,7 +548,7 @@ else { Missing $id $title (Join-Path $webDist 'index.html') }
 
 # ---------------------------------------------------------------- RA-06 marketing bundle
 $id = 'RA-06'; $title = 'Marketing bundle: no client JavaScript, summaries only (no hidden tests / reference code)'
-$siteDist = Join-Path $root 'apps\marketing\dist'
+$siteDist = Join-Path $root 'apps/marketing/dist'
 if (Test-Path (Join-Path $siteDist 'index.html')) {
     $hits = @()
     $analysis = Invoke-Rea @('analyze-javascript-application', $siteDist, '--artifact-format', 'directory',
@@ -496,10 +558,11 @@ if (Test-Path (Join-Path $siteDist 'index.html')) {
     $hits += $nodes | Where-Object { $_.kind -in 'javascript-module', 'javascript-asset', 'worker' } |
         ForEach-Object { "ships JavaScript ($($_.kind)): $(if ($_.identity.key) { $_.identity.key } else { 'sha256 ' + $_.identity.sha256 })" }
     # Hidden material from every problem.yaml, matched against every text file (shared with the build guard).
-    # Through cmd so stderr arrives as plain text (PS 5.1 wraps a native command's stderr in error records).
-    $guardScript = Join-Path $root 'apps\marketing\scripts\verify-dist.mjs'
-    $guard = (& cmd /c "node ""$guardScript"" 2>&1") -join "`n"
-    if ($LASTEXITCODE -ne 0) {
+    # Through the shell so stderr arrives as plain text (PS 5.1 wraps a native command's stderr in error records).
+    $guardScript = Join-Path $root 'apps/marketing/scripts/verify-dist.mjs'
+    $guardRun = Invoke-ShellPipeline "node `"$guardScript`" 2>&1"
+    $guard = ($guardRun.Output) -join "`n"
+    if ($guardRun.ExitCode -ne 0) {
         $hits += @($guard -split "`n" | Where-Object { $_ -match '^\s+\S.*:\s' } | ForEach-Object { $_.Trim() })
         if ($hits.Count -eq 0) { $hits += "verify-dist failed: $guard" }
     }
@@ -508,14 +571,20 @@ if (Test-Path (Join-Path $siteDist 'index.html')) {
 }
 else { Missing $id $title (Join-Path $siteDist 'index.html') }
 
+}   # end of the static checks (-OnlyLive skips them)
+
 # ---------------------------------------------------------------- RA-07 + RA-09 live app (REA browser scenarios)
 Write-Host "`n== Live app"
 $t7 = 'Own-app scenario (catalog -> problem): no hidden data in any captured response'
 $t9 = 'Visual baselines: home, catalog, editor'
-$browser = Find-Browser
-$appUp = Test-Reachable $AppUrl
-$siteUp = Test-Reachable $SiteUrl
-if (-not $browser -or -not $appUp -or -not $siteUp) {
+$browser = if ($SkipLive) { $null } else { Find-Browser }
+$appUp = (-not $SkipLive) -and (Test-Reachable $AppUrl)
+$siteUp = (-not $SkipLive) -and (Test-Reachable $SiteUrl)
+if ($SkipLive) {
+    $why = 'skipped (-SkipLive): the live checks run in rea-visual.yml against a compose stack'
+    Skip 'RA-07' $t7 $why; Skip 'RA-09' $t9 $why
+}
+elseif (-not $browser -or -not $appUp -or -not $siteUp) {
     $why = if (-not $browser) { 'no Chromium-family browser - pass -BrowserPath' }
            else { "app not reachable at $(if (-not $appUp) { $AppUrl } else { $SiteUrl }) - docker compose ... --profile app up -d" }
     if ($Ci) { Report 'RA-07' $t7 @($why); Report 'RA-09' $t9 @($why) }
@@ -659,15 +728,41 @@ else {
         $image = $step.artifacts.screenshot
         if (-not $step -or $step.status -ne 'completed' -or $image.state -ne 'captured') { $hits += "$($shot.Name): no screenshot (step '$($shot.Step)' $($step.status), screenshot $($image.state))"; continue }
         [IO.File]::WriteAllBytes((Join-Path $visualDir "$($shot.Name).png"), [Convert]::FromBase64String($image.value.data_base64))
+        # The self-verifying artifact JSON REA's compare-web-screenshots takes (a later run diffs against it).
+        [IO.File]::WriteAllText((Join-Path $visualDir "$($shot.Name).json"), ($image.value | ConvertTo-Json -Depth 8 -Compress), $utf8)
         $saved += "$($shot.Name).png $($image.value.sha256.Substring(0, 12))"
     }
     Report 'RA-09' $t9 $hits
     if ($saved) { Info 'RA-09' ("artifacts/rea/visual/: {0}" -f ($saved -join ', ')) }
+
+    # ---- RA-09 visual diff against an earlier run's screenshots (informational; images stay in the artifact)
+    if ($VisualBaseline) {
+        $baselineVisual = Join-Path $VisualBaseline 'visual'
+        if (-not (Test-Path $baselineVisual)) { Info 'RA-09' "visual diff: no baseline screenshots in $VisualBaseline" }
+        else {
+            $script:details.Add('#### RA-09 visual diff vs baseline (channel threshold 8)'); $script:details.Add('')
+            $script:details.Add('| page | status | changed pixels |'); $script:details.Add('|---|---|---|')
+            foreach ($page in 'home', 'catalog', 'editor') {
+                $before = Join-Path $baselineVisual "$page.json"
+                $after = Join-Path $visualDir "$page.json"
+                if (-not (Test-Path $before) -or -not (Test-Path $after)) { $script:details.Add("| $page | no baseline or no capture | - |"); continue }
+                try {
+                    $diff = (Invoke-Rea @('compare-web-screenshots', $before, $after, '--channelThreshold', '8') "RA-09-$page-diff.json").normalized_result
+                    $ratio = '{0:P2}' -f [double]$diff.changed_ratio
+                    Info 'RA-09' "$page vs baseline: $($diff.status), $ratio of pixels changed"
+                    $script:details.Add("| $page | $($diff.status) | $ratio |")
+                }
+                catch { Info 'RA-09' "$page vs baseline: comparison failed - $($_.Exception.Message)" }
+            }
+            Info 'RA-09' 'visual/*.png (this run) and the baseline images are attached to the run artifact'
+        }
+    }
 }
 
 # ---------------------------------------------------------------- RA-08 drift vs baseline (informational)
 Write-Host "`n== Drift"
-if (Test-Path $baselineDir) {
+if ($OnlyLive) { }   # no static evidence this run - nothing to compare
+elseif (Test-Path $baselineDir) {
     foreach ($file in Get-ChildItem $evidenceDir -Filter 'RA-0*-refs.json' -File) {
         $before = Join-Path $baselineDir $file.Name
         if (-not (Test-Path $before)) { Info 'RA-08' "$($file.Name): new (no baseline)"; continue }
@@ -679,10 +774,71 @@ if (Test-Path $baselineDir) {
         else { Info 'RA-08' ("{0}: +[{1}] -[{2}]" -f $file.Name, ($added -join ', '), ($removed -join ', ')) }
     }
 }
-else { Skip 'RA-08' 'Reference drift vs baseline' 'no baseline - run with -UpdateBaseline' }
+elseif (-not $DriftBaseline) { Skip 'RA-08' 'Reference drift vs baseline' 'no baseline - run with -UpdateBaseline or -DriftBaseline <dir>' }
+
+# Inputs for the NEXT run's drift report: the assemblies that ship (the web graph is RA-05-web-graph.json itself).
+$driftAssemblies = [ordered]@{
+    'Web.Api.dll'                  = (Get-BinPath 'Web.Api' 'Web.Api.dll')
+    'CodeBench.Worker.dll'         = (Join-Path $workerPublish 'CodeBench.Worker.dll')
+    'CodeBench.Sandbox.Runner.dll' = (Join-Path $evidenceDir 'image-runner/CodeBench.Sandbox.Runner.dll')
+}
+if (-not $OnlyLive) {
+    New-Item -ItemType Directory -Force $driftInputs | Out-Null
+    foreach ($name in $driftAssemblies.Keys) {
+        if (Test-Path $driftAssemblies[$name]) { Copy-Item $driftAssemblies[$name] (Join-Path $driftInputs $name) -Force }
+    }
+}
+
+# RA-08 against another run's artifacts/rea (CI: the last green main run). Informational - drift never fails.
+if ($DriftBaseline) {
+    if (-not (Test-Path $DriftBaseline)) { Info 'RA-08' "no drift baseline at $DriftBaseline (first run, or the main artifact expired)" }
+    else {
+        $details.Add(''); $details.Add('#### RA-08 drift vs baseline'); $details.Add('')
+        $details.Add('| artefact | comparison | unchanged | changed | added | removed | unknown |'); $details.Add('|---|---|---|---|---|---|---|')
+        foreach ($name in $driftAssemblies.Keys) {
+            $before = Join-Path $DriftBaseline "drift-inputs/$name"
+            $after = Join-Path $driftInputs $name
+            if (-not (Test-Path $before) -or -not (Test-Path $after)) { $details.Add("| $name | not in both runs | | | | | |"); continue }
+            if ((Get-FileHash $before).Hash -eq (Get-FileHash $after).Hash) { $details.Add("| $name | byte-identical | | | | | |"); Info 'RA-08' "${name}: identical to baseline"; continue }
+            try {
+                $s = (Invoke-Rea @('compare-managed-members', $before, $after, '--filter-output', 'normalized_result.summary') "RA-08-$name-members.json").normalized_result.summary
+                $details.Add("| $name | managed members | $($s.unchanged) | $($s.changed) | $($s.added) | $($s.removed) | $($s.unknown) |")
+                Info 'RA-08' "${name}: +$($s.added) -$($s.removed) ~$($s.changed) members"
+            }
+            catch { Info 'RA-08' "${name}: comparison failed - $($_.Exception.Message)" }
+        }
+        $beforeWeb = Join-Path $DriftBaseline 'RA-05-web-graph.json'
+        $afterWeb = Join-Path $evidenceDir 'RA-05-web-graph.json'
+        if ((Test-Path $beforeWeb) -and (Test-Path $afterWeb)) {
+            if ((Get-FileHash $beforeWeb).Hash -eq (Get-FileHash $afterWeb).Hash) { $details.Add('| apps/web/dist | identical evidence | | | | | |') }
+            else {
+                # {"left": <baseline Evidence>, "right": <this run's>} - spliced as text, the files are large.
+                $inputFile = Join-Path $evidenceDir 'RA-08-web-compare-input.json'
+                [IO.File]::WriteAllText($inputFile, '{"left":' + [IO.File]::ReadAllText($beforeWeb) + ',"right":' + [IO.File]::ReadAllText($afterWeb) + '}', $utf8)
+                try {
+                    $s = (Invoke-Rea @('compare-application-versions', $inputFile, '--filter-output', 'normalized_result.summary,normalized_result.coverage') 'RA-08-web-versions.json').normalized_result
+                    $details.Add("| apps/web/dist | application graph ($($s.coverage.status) coverage) | $($s.summary.unchanged) | $($s.summary.changed) | $($s.summary.added) | $($s.summary.removed) | $($s.summary.unknown) |")
+                    Info 'RA-08' "web graph: +$($s.summary.added) -$($s.summary.removed) ~$($s.summary.changed) nodes ($($s.coverage.status) coverage)"
+                }
+                catch { Info 'RA-08' "web graph: comparison failed - $($_.Exception.Message)" }
+                finally { Remove-Item $inputFile -ErrorAction SilentlyContinue }
+            }
+        }
+        else { $details.Add('| apps/web/dist | not in both runs | | | | | |') }
+    }
+}
 
 # ---------------------------------------------------------------- result
 Write-Host ''
+# Markdown for CI ($GITHUB_STEP_SUMMARY) and for the artifact.
+$md = New-Object System.Collections.Generic.List[string]
+$md.Add("### REA audit ($(if ($OnlyLive) { 'live' } elseif ($SkipLive) { 'static' } else { 'full' }), rea $reaVersion)"); $md.Add('')
+$md.Add('| result | id | check |'); $md.Add('|---|---|---|')
+foreach ($row in $summary) { $md.Add($row) }
+if ($details.Count -gt 0) { $md.Add(''); foreach ($row in $details) { $md.Add($row) } }
+New-Item -ItemType Directory -Force $evidenceDir | Out-Null
+[IO.File]::WriteAllText((Join-Path $evidenceDir 'summary.md'), (($md -join "`n") + "`n"), $utf8)
+
 if ($failed -gt 0) {
     Write-Host "$failed REA audit check(s) failed." -ForegroundColor Red
     exit 1

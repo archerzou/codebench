@@ -40,6 +40,61 @@ jobs:
         shell: pwsh
         run: ./scripts/check-rules.ps1
 
+  # Build plan 3.7 / Appendix D: REA self-audit of what ships - RA-01..RA-06 with -Ci (a missing artefact fails), RA-08
+  # drift against the last green main run's artifact (informational). The live checks (RA-07, RA-09) need a running
+  # stack: rea-visual.yml. The artifact `rea-audit` is also the next run's drift baseline.
+  rea-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read            # download the last main run's rea-audit artifact (RA-08 baseline)
+    env:
+      REA_VERSION: 6.7.0       # pinned: evidence formats and checks must not move under us
+    steps:
+      - uses: actions/checkout@v5
+        with: { persist-credentials: false }   # PR code runs below; the baseline download gets GH_TOKEN explicitly
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: '10.0.x' }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: Install REA
+        run: npm install --global "rea-agents@${REA_VERSION}"
+      - name: Build the algorithms sandbox image (RA-03 inspects the runner inside it)
+        run: docker build -f sandbox-images/algorithms.Dockerfile -t codebench-sandbox-algorithms:dev .
+      - name: RA-08 baseline - the last green main run
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [ -n "$id" ] && gh run download "$id" --repo "$GITHUB_REPOSITORY" --name rea-audit --dir artifacts/rea-baseline; then
+            # The artifact's layout depends on its files' common folder - find the one that holds drift-inputs/.
+            inputs="$(find artifacts/rea-baseline -type d -name drift-inputs | head -n 1)"
+            if [ -n "$inputs" ]; then echo "DRIFT_BASELINE=$(dirname "$inputs")" >> "$GITHUB_ENV"; echo "RA-08 baseline: ci run $id"
+            else echo "::notice::The main run's rea-audit artifact has no drift-inputs - RA-08 drift skipped."; fi
+          else
+            echo "::notice::No rea-audit artifact from a green main run yet - RA-08 drift is skipped this time."
+          fi
+      - name: rea-audit.ps1 -Build -Ci -SkipLive
+        shell: pwsh
+        run: |
+          # A hashtable: array splatting passes '-DriftBaseline' as a positional value, not as a parameter name.
+          $drift = @{}
+          if ($env:DRIFT_BASELINE) { $drift['DriftBaseline'] = $env:DRIFT_BASELINE }
+          ./scripts/rea-audit.ps1 -Build -Ci -SkipLive @drift
+      - name: Summary
+        if: always()
+        run: cat artifacts/rea/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rea-audit
+          path: |
+            artifacts/rea
+            !artifacts/rea/image-runner
+          retention-days: 30
+
   # Build plan 1.10 / FE-12: lint, type-check, test and build both frontends.
   # web:       eslint (zero warnings) → vitest → tsc -b + vite build
   # marketing: astro check → gen-problems + astro build + verify-dist (fails on any hidden-test / reference leak)
