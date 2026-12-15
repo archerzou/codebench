@@ -54,6 +54,7 @@ jobs:
 
       - if: steps.config.outputs.ready == 'true'
         uses: actions/checkout@v5
+        with: { persist-credentials: false }   # PR code runs below; the baseline download gets GH_TOKEN explicitly
 
       - name: Start the stack (as e2e.yml)
         if: steps.config.outputs.ready == 'true'
@@ -103,9 +104,9 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         shell: pwsh
         run: |
-          # Not `$x = if (..) {..} else { @() }`: that assigns $null, and splatting $null passes one positional argument.
-          $baseline = @()
-          if ($env:VISUAL_BASELINE) { $baseline = @('-VisualBaseline', $env:VISUAL_BASELINE) }
+          # A hashtable: array splatting passes '-VisualBaseline' as a positional value, not as a parameter name.
+          $baseline = @{}
+          if ($env:VISUAL_BASELINE) { $baseline['VisualBaseline'] = $env:VISUAL_BASELINE }
           ./scripts/rea-audit.ps1 -Ci -OnlyLive @baseline
 
       - name: Summary, compose logs

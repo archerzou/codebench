@@ -428,8 +428,18 @@ if ($imageProbe.ExitCode -eq 0) {
     else {
         try {
             if ((Invoke-Native { docker cp "${cid}:/opt/runner" $imageRunner }).ExitCode -ne 0) { $hits += "${SandboxImage}: /opt/runner could not be copied out" }
-            # Through the shell: PowerShell 5.1 would re-encode the binary tar stream between two native commands.
-            $listing = @((Invoke-ShellPipeline "docker export $cid | tar -tf -").Output | Where-Object { $_ })
+            # Through a file, not `docker export | tar -tf -`: a pipeline's status is tar's alone, so an export that died
+            # half-way would still list a prefix and pass. Each step's exit code is checked; any failure = no listing.
+            $exportTar = Join-Path ([System.IO.Path]::GetTempPath()) "rea-ra03-$cid.tar"
+            try {
+                if ((Invoke-Native { docker export -o $exportTar $cid }).ExitCode -ne 0) { $hits += "${SandboxImage}: docker export failed" }
+                else {
+                    $tarList = Invoke-Native { tar -tf $exportTar }
+                    if ($tarList.ExitCode -ne 0) { $hits += "${SandboxImage}: tar could not list the export" }
+                    else { $listing = @($tarList.Output | Where-Object { $_ }) }
+                }
+            }
+            finally { if (Test-Path $exportTar) { Remove-Item $exportTar -Force } }
         }
         finally { Invoke-Native { docker rm -f $cid } | Out-Null }
     }
@@ -450,7 +460,7 @@ if ($imageProbe.ExitCode -eq 0) {
     else { $hits += "${SandboxImage}: no /opt/runner/CodeBench.Sandbox.Runner.dll" }
 
     # ADR 0005: the image holds the runtime and the runner only - problems and tests arrive per job on stdin.
-    if ($listing.Count -eq 0) { $hits += "${SandboxImage}: filesystem listing failed (docker export | tar)" }
+    if ($listing.Count -eq 0) { $hits += "${SandboxImage}: filesystem listing failed (docker export, tar -tf)" }
     $hits += $listing | Where-Object { $_ -match '(^|/)problems?/' -or $_ -match '\.ya?ml$' -or $_ -match '(^|/)(problem|bundle)[^/]*\.json$' } |
         Select-Object -First 8 | ForEach-Object { "${SandboxImage} contains $_" }
 

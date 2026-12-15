@@ -53,6 +53,7 @@ jobs:
       REA_VERSION: 6.7.0       # pinned: evidence formats and checks must not move under us
     steps:
       - uses: actions/checkout@v5
+        with: { persist-credentials: false }   # PR code runs below; the baseline download gets GH_TOKEN explicitly
       - uses: actions/setup-dotnet@v5
         with: { dotnet-version: '10.0.x' }
       - uses: actions/setup-node@v5
@@ -78,9 +79,9 @@ jobs:
       - name: rea-audit.ps1 -Build -Ci -SkipLive
         shell: pwsh
         run: |
-          # Not `$x = if (..) {..} else { @() }`: that assigns $null, and splatting $null passes one positional argument.
-          $drift = @()
-          if ($env:DRIFT_BASELINE) { $drift = @('-DriftBaseline', $env:DRIFT_BASELINE) }
+          # A hashtable: array splatting passes '-DriftBaseline' as a positional value, not as a parameter name.
+          $drift = @{}
+          if ($env:DRIFT_BASELINE) { $drift['DriftBaseline'] = $env:DRIFT_BASELINE }
           ./scripts/rea-audit.ps1 -Build -Ci -SkipLive @drift
       - name: Summary
         if: always()

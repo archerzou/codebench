@@ -16,7 +16,7 @@ namespace CodeBench.Worker.Sandbox;
 /// <item>attach, start, write the <see cref="SandboxRunRequest"/> to stdin and close it;</item>
 /// <item>read stdout (≤ 1 MB kept) under a wall-clock <c>CancelAfter(TimeoutSeconds)</c> — on expiry the container is
 /// killed and the verdict is <c>Timeout</c>; an OOM kill is <c>BudgetExceeded</c> (also when the daemon misses the OOM
-/// flag: <see cref="DiedOfMemory"/>);</item>
+/// flag at exit and sets it a moment later: <see cref="OomKillConfirmedAsync"/>);</item>
 /// <item>parse the nonce block (<see cref="RunnerOutput"/>) — anything else is <c>InternalError</c>;</item>
 /// <item>force-remove the container in <c>finally</c>, whatever happened.</item>
 /// </list>
@@ -30,6 +30,10 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
 
     /// <summary>Kill and remove are bounded too, so cleanup itself can't hang a grading slot (the janitor catches leftovers).</summary>
     internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long a SIGKILLed sandbox's late OOM flag is awaited (<see cref="OomKillConfirmedAsync"/>), and how often it is polled.</summary>
+    private static readonly TimeSpan OomFlagWait = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan OomFlagPoll = TimeSpan.FromMilliseconds(200);
 
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
 
@@ -176,11 +180,10 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
             return result!;
         }
 
-        if (DiedOfMemory(state.State?.ExitCode, output.Stderr))
+        if (state.State?.ExitCode == SigKillExitCode && await OomKillConfirmedAsync(id, OomFlagWait, cancellationToken))
         {
             logger.LogInformation(
-                "Submission {SubmissionId} died without a result (exit code {ExitCode}) at the {MemoryMb} MB limit; reporting BudgetExceeded",
-                job.SubmissionId, state.State?.ExitCode, job.MemoryMb);
+                "Submission {SubmissionId} exceeded {MemoryMb} MB; the OOM flag arrived after the exit", job.SubmissionId, job.MemoryMb);
             return MemoryExceeded(job.MemoryMb);
         }
 
@@ -191,19 +194,33 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
     }
 
     /// <summary>
-    /// A sandbox that wrote no result block but died the way a memory hog dies. Two host-dependent paths escape both the
-    /// runner's <c>OutOfMemoryException</c> handler and <c>State.OOMKilled</c>:
-    /// <list type="bullet">
-    /// <item>SIGKILL (exit 137) with <c>OOMKilled</c> still false: under cgroup v2 the daemon can see the exit before the
-    /// OOM event (seen on loaded CI runners). Nothing else SIGKILLs a sandbox: the worker's own wall-clock kill returns
-    /// <c>Timeout</c> before this is consulted.</item>
-    /// <item>The runtime's fatal out-of-memory fail-fast (the GC can't commit memory: abort, "Out of memory" on stderr)
-    /// instead of a catchable exception.</item>
-    /// </list>
-    /// Either way the learner's program used up its memory budget. It is not a platform fault (<c>InternalError</c>).
+    /// A SIGKILLed sandbox (exit 137) with no result block and <c>OOMKilled</c> still false. Under cgroup v2 the daemon can
+    /// process the exit before the kernel's OOM event and set the flag only when that event lands (seen on a loaded CI
+    /// runner). So re-inspect for a short, bounded while. Only the daemon's flag counts as evidence of a memory kill. The
+    /// exit code alone does not: learner code can <c>Environment.Exit(137)</c>, and it can write anything to stderr. With
+    /// no flag, the caller keeps <c>InternalError</c>.
     /// </summary>
-    internal static bool DiedOfMemory(long? exitCode, string stderr) =>
-        exitCode == SigKillExitCode || stderr.Contains("Out of memory", StringComparison.OrdinalIgnoreCase);
+    internal async Task<bool> OomKillConfirmedAsync(string id, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(wait);
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(OomFlagPoll, deadline.Token);
+                ContainerInspectResponse state = await docker.Containers.InspectContainerAsync(id, deadline.Token);
+                if (state.State?.OOMKilled == true)
+                {
+                    return true;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
 
     private static SandboxRunResult MemoryExceeded(int memoryMb) =>
         new(Verdicts.BudgetExceeded, $"Killed: the program exceeded the {memoryMb} MB memory limit.", []);
