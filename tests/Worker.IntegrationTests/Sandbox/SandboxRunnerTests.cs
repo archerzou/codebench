@@ -83,7 +83,8 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
     {
         // Keeps every block reachable, so the GC can't help. Which limit ends it depends on the host: the cgroup OOM killer
         // (worker reads State.OOMKilled) or the GC heap hard limit (runner reports it) — both must be BudgetExceeded.
-        // CI (GitHub runner) hit the second; Docker Desktop the first.
+        // CI (GitHub runner) hit the second; Docker Desktop the first. A loaded runner can also SIGKILL it with OOMKilled
+        // still false, or the runtime fails fast: SandboxRunner.DiedOfMemory covers both (unit-tested).
         const string Hog = """
             public class Solution
             {

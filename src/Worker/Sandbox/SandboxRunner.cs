@@ -15,7 +15,8 @@ namespace CodeBench.Worker.Sandbox;
 /// (= swap)/CPU limits, the configured OCI runtime;</item>
 /// <item>attach, start, write the <see cref="SandboxRunRequest"/> to stdin and close it;</item>
 /// <item>read stdout (≤ 1 MB kept) under a wall-clock <c>CancelAfter(TimeoutSeconds)</c> — on expiry the container is
-/// killed and the verdict is <c>Timeout</c>; an OOM kill is <c>BudgetExceeded</c>;</item>
+/// killed and the verdict is <c>Timeout</c>; an OOM kill is <c>BudgetExceeded</c> (also when the daemon misses the OOM
+/// flag: <see cref="DiedOfMemory"/>);</item>
 /// <item>parse the nonce block (<see cref="RunnerOutput"/>) — anything else is <c>InternalError</c>;</item>
 /// <item>force-remove the container in <c>finally</c>, whatever happened.</item>
 /// </list>
@@ -25,6 +26,7 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
     internal const string SubmissionLabel = "codebench.submission";
     internal const string SandboxUser = "10001:10001";
     private const int MaxStderrBytes = 16 * 1024;
+    private const long SigKillExitCode = 137;   // 128 + SIGKILL
 
     /// <summary>Kill and remove are bounded too, so cleanup itself can't hang a grading slot (the janitor catches leftovers).</summary>
     internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
@@ -166,7 +168,7 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
         if (state.State?.OOMKilled == true)
         {
             logger.LogInformation("Submission {SubmissionId} exceeded {MemoryMb} MB and was OOM-killed", job.SubmissionId, job.MemoryMb);
-            return new SandboxRunResult(Verdicts.BudgetExceeded, $"Killed: the program exceeded the {job.MemoryMb} MB memory limit.", []);
+            return MemoryExceeded(job.MemoryMb);
         }
 
         if (RunnerOutput.TryParse(output.Stdout, output.Truncated, out SandboxRunResult? result, out string? reason))
@@ -174,11 +176,37 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
             return result!;
         }
 
+        if (DiedOfMemory(state.State?.ExitCode, output.Stderr))
+        {
+            logger.LogInformation(
+                "Submission {SubmissionId} died without a result (exit code {ExitCode}) at the {MemoryMb} MB limit; reporting BudgetExceeded",
+                job.SubmissionId, state.State?.ExitCode, job.MemoryMb);
+            return MemoryExceeded(job.MemoryMb);
+        }
+
         logger.LogWarning(
             "Sandbox output for {SubmissionId} rejected ({Reason}); exit code {ExitCode}; stderr: {Stderr}",
             job.SubmissionId, reason, state.State?.ExitCode, output.Stderr);
         return new SandboxRunResult(Verdicts.InternalError, null, []);
     }
+
+    /// <summary>
+    /// A sandbox that wrote no result block but died the way a memory hog dies. Two host-dependent paths escape both the
+    /// runner's <c>OutOfMemoryException</c> handler and <c>State.OOMKilled</c>:
+    /// <list type="bullet">
+    /// <item>SIGKILL (exit 137) with <c>OOMKilled</c> still false: under cgroup v2 the daemon can see the exit before the
+    /// OOM event (seen on loaded CI runners). Nothing else SIGKILLs a sandbox: the worker's own wall-clock kill returns
+    /// <c>Timeout</c> before this is consulted.</item>
+    /// <item>The runtime's fatal out-of-memory fail-fast (the GC can't commit memory: abort, "Out of memory" on stderr)
+    /// instead of a catchable exception.</item>
+    /// </list>
+    /// Either way the learner's program used up its memory budget. It is not a platform fault (<c>InternalError</c>).
+    /// </summary>
+    internal static bool DiedOfMemory(long? exitCode, string stderr) =>
+        exitCode == SigKillExitCode || stderr.Contains("Out of memory", StringComparison.OrdinalIgnoreCase);
+
+    private static SandboxRunResult MemoryExceeded(int memoryMb) =>
+        new(Verdicts.BudgetExceeded, $"Killed: the program exceeded the {memoryMb} MB memory limit.", []);
 
     /// <summary>Reads until the container closes its output. Keeps ≤ 1 MB of stdout but keeps draining, so a flood can't block it.</summary>
     private static async Task<Output> ReadAsync(MultiplexedStream stream, CancellationToken cancellationToken)

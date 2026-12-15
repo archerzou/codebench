@@ -148,4 +148,19 @@ public sealed class SandboxRunnerTests
         await containers.Received(1).RemoveContainerAsync("c1", Arg.Any<ContainerRemoveParameters>(), Arg.Any<CancellationToken>());
         await containers.DidNotReceiveWithAnyArgs().StartContainerAsync(default!, default!, default);
     }
+
+    [Theory]
+    [InlineData(137L, "")]                                          // SIGKILL with OOMKilled missed by the daemon
+    [InlineData(134L, "Fatal error. Out of memory.\n   at ...")]   // the runtime's fatal fail-fast
+    [InlineData(null, "out of memory")]
+    public void DiedOfMemory_Should_BeTrue_When_TheSandboxDiedTheWayAMemoryHogDies(long? exitCode, string stderr) =>
+        SandboxRunner.DiedOfMemory(exitCode, stderr).ShouldBeTrue();
+
+    [Theory]
+    [InlineData(0L, "")]
+    [InlineData(1L, "Runner failure: System.IO.IOException")]
+    [InlineData(139L, "")]                                          // a crash is still a platform fault: InternalError
+    [InlineData(null, "")]
+    public void DiedOfMemory_Should_BeFalse_When_TheSandboxFailedAnyOtherWay(long? exitCode, string stderr) =>
+        SandboxRunner.DiedOfMemory(exitCode, stderr).ShouldBeFalse();
 }
