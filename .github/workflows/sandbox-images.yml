@@ -56,7 +56,7 @@ jobs:
       matrix:
         kind: [algorithms]   # + database with Phase 5, one entry per sandbox-images/<kind>.Dockerfile
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v5   # the suite runs through the worker's own SandboxRunner (dotnet test)
         with: { dotnet-version: '10.0.x' }
