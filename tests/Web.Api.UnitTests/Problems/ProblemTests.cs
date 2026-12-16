@@ -205,6 +205,7 @@ public sealed class ProblemTests
         copy.Slug.ShouldBe(published.Slug);
         copy.Title.ShouldBe("Sum of Evens, revised");
         copy.ReferenceSolution.ShouldBe(published.ReferenceSolution);
+        copy.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProblemCreatedDomainEvent>().ProblemId.ShouldBe(copy.Id);
         published.Title.ShouldBe("Sum of Evens");      // the live version is untouched
         published.Version.ShouldBe(1);
     }

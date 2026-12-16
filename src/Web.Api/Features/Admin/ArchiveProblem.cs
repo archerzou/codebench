@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Hybrid;
 using Web.Api.Authorization;
 using Web.Api.Common;
@@ -33,6 +34,11 @@ public static class ArchiveProblem
     {
         public async Task<Result> Handle(Command command, CancellationToken cancellationToken)
         {
+            // Serialised with UpdateProblem's draft-copy creation on the same lock, then loaded under it: a copy created
+            // just before is found and deleted, and one requested now waits and then sees Archived (ProblemLock).
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.Database.AcquireForTransactionAsync(ProblemLock.Key(command.Id), cancellationToken);
+
             Problem? problem = await db.Problems.SingleOrDefaultAsync(p => p.Id == command.Id, cancellationToken);
             if (problem is null)
             {
@@ -51,7 +57,17 @@ public static class ArchiveProblem
                 db.Problems.Remove(draftCopy);
             }
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The draft copy was saved or deleted after we loaded it (its xmin moved): don't delete on stale state.
+                return Result.Failure(ProblemErrors.VersionMismatch(problem.Id));
+            }
+
+            await transaction.CommitAsync(cancellationToken);
             await cache.RemoveByTagAsync(ProblemCacheKeys.Tag, cancellationToken);
 
             return Result.Success();

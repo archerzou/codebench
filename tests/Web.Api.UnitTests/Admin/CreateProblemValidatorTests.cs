@@ -48,6 +48,25 @@ public sealed class CreateProblemValidatorTests
     }
 
     [Fact]
+    public void Validate_Should_ReportNotThrow_When_TagsAreNull()
+    {
+        // PR #61 review: without Cascade(Stop) the count check dereferenced null → 500 instead of 400.
+        ValidationResult result = Validate(Content("ok") with { Tags = null! });
+
+        result.Errors.ShouldHaveSingleItem().PropertyName.ShouldBe("Content.Tags");
+    }
+
+    [Theory]
+    [InlineData(GraderKind.Algorithms)]
+    [InlineData(GraderKind.Refactoring)]   // may be "", never null: the column is required
+    public void Validate_Should_Fail_When_ReferenceIsNull(GraderKind grader)
+    {
+        ValidationResult result = Validate(Content("ok") with { GraderKind = grader, ReferenceSolution = null! });
+
+        result.Errors.ShouldContain(e => e.PropertyName == "Content.ReferenceSolution");
+    }
+
+    [Fact]
     public void Validate_Should_AllowNoReference_When_RefactoringProblem()
     {
         ProblemContent content = Content("shipping-cost") with { GraderKind = GraderKind.Refactoring, ReferenceSolution = "" };

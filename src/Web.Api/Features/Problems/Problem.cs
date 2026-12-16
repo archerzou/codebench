@@ -174,6 +174,7 @@ public sealed class Problem : Entity
             DraftOfProblemId = Id
         };
         copy.Apply(content);
+        copy.Raise(new ProblemCreatedDomainEvent(copy.Id, copy.Slug));
 
         return copy;
     }

@@ -111,6 +111,23 @@ public sealed class UpdateProblemHandlerTests : BaseHandlerTest
     }
 
     [Fact]
+    public async Task Handle_Should_ReportTheLifecycleGuardBeforeSlugTaken_When_RenamedToATakenSlug()
+    {
+        // PR #61 review: domain guards first. An archived problem is NotEditable; a draft copy's rename is SlugLocked —
+        // even when the new slug is also taken.
+        using ApplicationDbContext db = CreateDbContext();
+        await AddAsync(db, Content("taken"), ProblemStatus.Draft);
+        Problem archived = await AddAsync(db, Content("gone"), ProblemStatus.Archived);
+        Problem live = await AddAsync(db, Content("live"), ProblemStatus.Published);
+        Problem copy = live.CreateDraftCopy(Content("live"), Now).Value;
+        db.Problems.Add(copy);
+        await db.SaveChangesAsync();
+
+        (await HandleAsync(db, archived.Id, Content("taken"))).Error.Code.ShouldBe("Problems.NotEditable");
+        (await HandleAsync(db, copy.Id, Content("taken"))).Error.Code.ShouldBe("Problems.SlugLocked");
+    }
+
+    [Fact]
     public async Task Handle_Should_ReturnNotEditable_When_Archived()
     {
         using ApplicationDbContext db = CreateDbContext();

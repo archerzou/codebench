@@ -29,10 +29,12 @@ internal sealed class ProblemContentValidator : AbstractValidator<ProblemContent
         RuleFor(c => c.StarterCode).NotEmpty().MaximumLength(MaxTextLength);
         RuleFor(c => c.ReferenceSolution).NotEmpty().When(c => c.GraderKind != GraderKind.Refactoring)
             .WithMessage("referenceSolution is required (only refactoring problems may omit it; their starter is the reference)");
-        RuleFor(c => c.ReferenceSolution).MaximumLength(MaxTextLength);
+        // Never null (the column is required): refactoring problems may send "", not null.
+        RuleFor(c => c.ReferenceSolution).NotNull().MaximumLength(MaxTextLength);
         RuleFor(c => c.SortOrder).GreaterThanOrEqualTo(0);
 
-        RuleFor(c => c.Tags).NotNull().Must(t => t.Count <= 10).WithMessage("at most 10 tags");
+        // Stop after NotNull: the count check would dereference a null list (→ 500 instead of 400).
+        RuleFor(c => c.Tags).Cascade(CascadeMode.Stop).NotNull().Must(t => t.Count <= 10).WithMessage("at most 10 tags");
         RuleForEach(c => c.Tags).NotEmpty().MaximumLength(32).Matches(KebabCase).WithMessage("tags are lowercase kebab-case");
 
         RuleFor(c => c.Limits).NotNull();

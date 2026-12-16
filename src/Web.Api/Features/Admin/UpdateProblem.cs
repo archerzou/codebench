@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Web.Api.Authorization;
 using Web.Api.Common;
@@ -63,23 +64,25 @@ public static class UpdateProblem
             }
 
             return problem.Status == ProblemStatus.Published
-                ? await CreateDraftCopyAsync(problem, command.Content, cancellationToken)
+                ? await CreateDraftCopyAsync(problem, expected, command.Content, cancellationToken)
                 : await UpdateDraftAsync(problem, expected, command.Content, cancellationToken);
         }
 
         private async Task<Result<Response>> UpdateDraftAsync(
             Problem problem, uint expected, ProblemContent content, CancellationToken cancellationToken)
         {
-            if (!string.Equals(content.Slug, problem.Slug, StringComparison.Ordinal) &&
-                await db.Problems.AnyAsync(p => p.Slug == content.Slug && p.Id != problem.Id, cancellationToken))
-            {
-                return Result.Failure<Response>(ProblemErrors.SlugTaken(content.Slug));
-            }
-
+            // Domain guards first (Archived → NotEditable, a copy's slug → SlugLocked), so they win over SlugTaken.
+            string previousSlug = problem.Slug;
             Result updated = problem.Update(content);
             if (updated.IsFailure)
             {
                 return Result.Failure<Response>(updated.Error);
+            }
+
+            if (!string.Equals(content.Slug, previousSlug, StringComparison.Ordinal) &&
+                await db.Problems.AnyAsync(p => p.Slug == content.Slug && p.Id != problem.Id, cancellationToken))
+            {
+                return Result.Failure<Response>(ProblemErrors.SlugTaken(content.Slug));
             }
 
             // The UPDATE runs `WHERE xmin = expected`: a save that landed after our load makes it affect no row.
@@ -101,8 +104,26 @@ public static class UpdateProblem
         }
 
         private async Task<Result<Response>> CreateDraftCopyAsync(
-            Problem published, ProblemContent content, CancellationToken cancellationToken)
+            Problem published, uint expected, ProblemContent content, CancellationToken cancellationToken)
         {
+            // Serialised with ArchiveProblem on the original's lock, and the original re-read under it: an archive that
+            // committed since our load is seen here (→ NotEditable), and one that starts now waits and then deletes the
+            // copy. Without it the copy could outlive the archive.
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.Database.AcquireForTransactionAsync(ProblemLock.Key(published.Id), cancellationToken);
+            await db.Entry(published).ReloadAsync(cancellationToken);
+
+            Result<Problem> copied = published.CreateDraftCopy(content, clock.UtcNow);
+            if (copied.IsFailure)
+            {
+                return Result.Failure<Response>(copied.Error);
+            }
+
+            if (ProblemETag.Of(db, published) != expected)
+            {
+                return Result.Failure<Response>(ProblemErrors.VersionMismatch(published.Id));
+            }
+
             Guid? existing = await db.Problems
                 .Where(c => c.DraftOfProblemId == published.Id)
                 .Select(c => (Guid?)c.Id)
@@ -110,12 +131,6 @@ public static class UpdateProblem
             if (existing is { } draftId)
             {
                 return Result.Failure<Response>(ProblemErrors.DraftExists(published.Slug, draftId));
-            }
-
-            Result<Problem> copied = published.CreateDraftCopy(content, clock.UtcNow);
-            if (copied.IsFailure)
-            {
-                return Result.Failure<Response>(copied.Error);
             }
 
             Problem copy = copied.Value;
@@ -141,6 +156,7 @@ public static class UpdateProblem
                 return Result.Failure<Response>(ProblemErrors.DraftExists(published.Slug, winner));
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return new Response(copy.Id, ProblemETag.Format(ProblemETag.Of(db, copy)), published.Id);
         }
     }

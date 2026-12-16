@@ -67,7 +67,7 @@ public sealed class UpdateProblemTests(IntegrationTestWebAppFactory factory) : B
 
             first = PutAsync(HttpClient, draft.Id, Content(draft.Slug, "Editor A"), etag);
             second = PutAsync(HttpClient, draft.Id, Content(draft.Slug, "Editor B"), etag);
-            await WaitForBlockedUpdatesAsync(expected: 2);
+            await WaitForLockWaitersAsync(Factory.Services, expected: 2);
 
             await held.RollbackAsync();
         }
@@ -150,27 +150,5 @@ public sealed class UpdateProblemTests(IntegrationTestWebAppFactory factory) : B
         await SignInAsync(Role.Learner);
 
         (await PutAsync(HttpClient, draft.Id, Content(draft.Slug), "\"1\"")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-    }
-
-    /// <summary>
-    /// Waits until <paramref name="expected"/> sessions are blocked on a row lock (the held FOR UPDATE). Polls from its own
-    /// connection, outside the holder's transaction: inside a transaction Postgres serves <c>pg_stat_activity</c> from
-    /// the snapshot of its first read, so the count would never change.
-    /// </summary>
-    private async Task WaitForBlockedUpdatesAsync(int expected)
-    {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
-        while (true)
-        {
-            int blocked = await WithDbAsync(db => db.Database.SqlQuery<int>(
-                $"SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE wait_event_type = 'Lock'").SingleAsync());
-            if (blocked >= expected)
-            {
-                return;
-            }
-
-            DateTime.UtcNow.ShouldBeLessThan(deadline, $"only {blocked} of {expected} updates reached the row lock");
-            await Task.Delay(50);
-        }
     }
 }

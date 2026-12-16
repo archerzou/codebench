@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Web.Api.Database;
 using Web.Api.Features.Problems;
 
@@ -60,6 +62,30 @@ internal static class AdminProblemsApi
         using HttpResponseMessage response = await client.GetAsync($"admin/problems/{id}");
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         return response.Headers.ETag.ShouldNotBeNull().Tag;
+    }
+
+    /// <summary>
+    /// Waits until <paramref name="expected"/> sessions are blocked on a lock (row or advisory) held by a test. Polls from a
+    /// fresh connection each time: inside a transaction Postgres serves <c>pg_stat_activity</c> from the snapshot of its
+    /// first read, so a poll on the holder's connection would never see the count change.
+    /// </summary>
+    public static async Task WaitForLockWaitersAsync(IServiceProvider services, int expected)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            using IServiceScope scope = services.CreateScope();
+            ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            int blocked = await db.Database.SqlQuery<int>(
+                $"SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE wait_event_type = 'Lock'").SingleAsync();
+            if (blocked >= expected)
+            {
+                return;
+            }
+
+            DateTime.UtcNow.ShouldBeLessThan(deadline, $"only {blocked} of {expected} requests reached the lock");
+            await Task.Delay(50);
+        }
     }
 
     public static async Task<HttpResponseMessage> PutAsync(HttpClient client, Guid id, ProblemContent content, string? ifMatch)

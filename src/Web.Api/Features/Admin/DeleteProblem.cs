@@ -44,7 +44,15 @@ public static class DeleteProblem
             }
 
             db.Problems.Remove(problem);
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The DELETE checks xmin too: the draft was saved (or removed by an archive) after we loaded it.
+                return Result.Failure(ProblemErrors.VersionMismatch(problem.Id));
+            }
 
             return Result.Success();
         }
