@@ -154,4 +154,120 @@ public sealed class ProblemTests
         result.Error.Type.ShouldBe(ErrorType.Conflict);
         problem.Status.ShouldBe(ProblemStatus.Draft);
     }
+
+    [Fact]
+    public void Update_Should_ReplaceContentIncludingSlug_When_UnpublishedDraft()
+    {
+        var problem = Problem.CreateDraft(Content(), CreatedAt);
+
+        Result result = problem.Update(Content("sum-of-odds") with { Title = "Sum of Odds", Limits = new ProblemLimits(5, 128) });
+
+        result.IsSuccess.ShouldBeTrue();
+        problem.Slug.ShouldBe("sum-of-odds");
+        problem.Title.ShouldBe("Sum of Odds");
+        problem.Limits.ShouldBe(new ProblemLimits(5, 128));
+        problem.Status.ShouldBe(ProblemStatus.Draft);
+    }
+
+    [Theory]
+    [InlineData(ProblemStatus.Published)]
+    [InlineData(ProblemStatus.Archived)]
+    public void Update_Should_ReturnConflictAndKeepContent_When_NotADraft(ProblemStatus status)
+    {
+        // DM-08: published content never changes in place; archived content is frozen.
+        var problem = Problem.CreateDraft(Content(), CreatedAt);
+        problem.Publish(PublishedAt);
+        if (status == ProblemStatus.Archived)
+        {
+            problem.Archive();
+        }
+
+        Result result = problem.Update(Content() with { Title = "Changed" });
+
+        result.Error.Code.ShouldBe("Problems.NotEditable");
+        result.Error.Type.ShouldBe(ErrorType.Conflict);
+        problem.Title.ShouldBe("Sum of Evens");
+    }
+
+    [Fact]
+    public void CreateDraftCopy_Should_CopyContentIntoALinkedDraft_When_Published()
+    {
+        var published = Problem.CreateDraft(Content(), CreatedAt);
+        published.Publish(PublishedAt);
+
+        Result<Problem> result = published.CreateDraftCopy(Content() with { Title = "Sum of Evens, revised" }, PublishedAt.AddDays(1));
+
+        Problem copy = result.Value;
+        copy.Id.ShouldNotBe(published.Id);
+        copy.DraftOfProblemId.ShouldBe(published.Id);
+        copy.Status.ShouldBe(ProblemStatus.Draft);
+        copy.Version.ShouldBe(0);
+        copy.Slug.ShouldBe(published.Slug);
+        copy.Title.ShouldBe("Sum of Evens, revised");
+        copy.ReferenceSolution.ShouldBe(published.ReferenceSolution);
+        copy.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProblemCreatedDomainEvent>().ProblemId.ShouldBe(copy.Id);
+        published.Title.ShouldBe("Sum of Evens");      // the live version is untouched
+        published.Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public void CreateDraftCopy_Should_RefuseASlugChange_When_Published()
+    {
+        var published = Problem.CreateDraft(Content(), CreatedAt);
+        published.Publish(PublishedAt);
+
+        Result<Problem> result = published.CreateDraftCopy(Content("renamed"), PublishedAt);
+
+        result.Error.Code.ShouldBe("Problems.SlugLocked");
+        result.Error.Type.ShouldBe(ErrorType.Problem);
+    }
+
+    [Fact]
+    public void CreateDraftCopy_Should_ReturnConflict_When_NotPublished()
+    {
+        var draft = Problem.CreateDraft(Content(), CreatedAt);
+
+        draft.CreateDraftCopy(Content(), CreatedAt).Error.Code.ShouldBe("Problems.NotEditable");
+    }
+
+    [Fact]
+    public void Update_Should_KeepTheSlug_When_DraftCopy()
+    {
+        var published = Problem.CreateDraft(Content(), CreatedAt);
+        published.Publish(PublishedAt);
+        Problem copy = published.CreateDraftCopy(Content(), PublishedAt).Value;
+
+        copy.Update(Content() with { Title = "Edited again" }).IsSuccess.ShouldBeTrue();
+        Result renamed = copy.Update(Content("renamed"));
+
+        renamed.Error.Code.ShouldBe("Problems.SlugLocked");
+        copy.Slug.ShouldBe("sum-of-evens");
+        copy.Title.ShouldBe("Edited again");
+    }
+
+    [Theory]
+    [InlineData(ProblemStatus.Draft, true)]
+    [InlineData(ProblemStatus.Published, false)]
+    [InlineData(ProblemStatus.Archived, false)]
+    public void EnsureDeletable_Should_AllowOnlyDrafts_When_Called(ProblemStatus status, bool deletable)
+    {
+        var problem = Problem.CreateDraft(Content(), CreatedAt);
+        if (status != ProblemStatus.Draft)
+        {
+            problem.Publish(PublishedAt);
+        }
+
+        if (status == ProblemStatus.Archived)
+        {
+            problem.Archive();
+        }
+
+        Result result = problem.EnsureDeletable();
+
+        result.IsSuccess.ShouldBe(deletable);
+        if (!deletable)
+        {
+            result.Error.Code.ShouldBe("Problems.CannotDelete");
+        }
+    }
 }
