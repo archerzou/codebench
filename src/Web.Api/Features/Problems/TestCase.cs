@@ -48,6 +48,22 @@ public sealed class TestCase : Entity
         return testCase;
     }
 
+    /// <summary>The same test under another problem (a draft copy, DM-08): new id, same content and position.</summary>
+    public TestCase CopyTo(Guid problemId) => new()
+    {
+        Id = Guid.CreateVersion7(),
+        ProblemId = problemId,
+        Order = Order,
+        Name = Name,
+        IsHidden = IsHidden,
+        ArgsJson = ArgsJson,
+        ExpectedJson = ExpectedJson,
+        ExpectedException = ExpectedException,
+        Compare = Compare,
+        TimeBudgetMs = TimeBudgetMs,
+        AllocBudgetBytes = AllocBudgetBytes
+    };
+
     public void MoveTo(int order)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(order);

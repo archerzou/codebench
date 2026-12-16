@@ -567,12 +567,15 @@ slices in `Features/Admin/` with their extra permission per endpoint *[EP-04]*.
 editing a Published problem edits a draft copy *[DM-08]*), `DeleteProblem` (Drafts only), `ArchiveProblem`.
 
 ### 3A.3 Tests
-`CreateTestCase`, `UpdateTestCase`, `DeleteTestCase`, `ReorderTestCases`.
+`CreateTestCase`, `UpdateTestCase`, `DeleteTestCase`, `ReorderTestCases`. **Drafts only** (incl. draft copies, 3A.2):
+a Published problem's tests are changed through its draft copy, like its content (DM-08).
 
 ### 3A.4 Validate → Publish
 `ValidateProblem` runs the **reference solution** through the real worker; `PublishProblem` refuses unless
 validation passed (409 `Problems.NotValidated`), then `Version++`, writes `{slug}/v{n}`, Published,
-invalidates `problems:*`, audits.
+invalidates `problems:*`, audits. Publishing a **draft copy** (3A.2: `DraftOfProblemId`) applies its content and tests
+onto the original (same id and slug, `Version++`), then deletes the copy. Validation runs must not block
+`DeleteProblem` on a Draft (submissions FK is `Restrict`).
 
 ### 3A.5 Import / export
 `ImportProblemYaml` / `ExportProblemYaml` (same YAML shape as `problems/`).

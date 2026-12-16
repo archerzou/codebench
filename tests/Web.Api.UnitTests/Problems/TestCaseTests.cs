@@ -74,4 +74,25 @@ public sealed class TestCaseTests
         testCase.Order.ShouldBe(3);
         Should.Throw<ArgumentOutOfRangeException>(() => testCase.MoveTo(-1));
     }
+
+    [Fact]
+    public void CopyTo_Should_KeepContentAndPosition_When_CopiedToADraft()
+    {
+        var original = TestCase.Create(ProblemId, 2, Visible(expectedJson: null, expectedException: "ArgumentException") with
+        {
+            IsHidden = true,
+            Compare = CompareMode.Unordered,
+            TimeBudgetMs = 40,
+            AllocBudgetBytes = 0
+        });
+        var draftId = Guid.NewGuid();
+
+        TestCase copy = original.CopyTo(draftId);
+
+        copy.Id.ShouldNotBe(original.Id);
+        copy.ProblemId.ShouldBe(draftId);
+        (copy.Order, copy.Name, copy.IsHidden, copy.ArgsJson, copy.ExpectedJson, copy.ExpectedException).ShouldBe(
+            (original.Order, original.Name, original.IsHidden, original.ArgsJson, original.ExpectedJson, original.ExpectedException));
+        (copy.Compare, copy.TimeBudgetMs, copy.AllocBudgetBytes).ShouldBe((original.Compare, original.TimeBudgetMs, original.AllocBudgetBytes));
+    }
 }

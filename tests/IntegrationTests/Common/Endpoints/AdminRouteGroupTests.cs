@@ -73,15 +73,18 @@ public sealed class AdminRouteGroupTests(IntegrationTestWebAppFactory factory) :
 
         List<RouteEndpoint> admin = AdminEndpoints(app.Services);
 
-        admin.Count.ShouldBe(2);
-        ShouldAllBeGuarded(admin);
+        admin.Count(e => e.RoutePattern.RawText!.Contains("__probe", StringComparison.Ordinal)).ShouldBe(2);
+        ShouldAllBeGuarded(admin);   // the probe routes and every real admin slice
     }
 
     [Fact]
     public void AdminEndpoints_Should_AllRequireAdminAccess_When_TheRealAppIsMapped()
     {
-        // Every /admin/* route the API ships: guarded, tagged, never anonymous (empty until 3A.2 adds slices).
-        ShouldAllBeGuarded(AdminEndpoints(Factory.Services));
+        // Every /admin/* route the API ships (3A.2's problem slices onwards): guarded, tagged, never anonymous.
+        List<RouteEndpoint> admin = AdminEndpoints(Factory.Services);
+
+        admin.ShouldNotBeEmpty();
+        ShouldAllBeGuarded(admin);
     }
 
     private WebApplicationFactory<Program> WithProbe() =>

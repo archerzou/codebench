@@ -40,6 +40,10 @@ namespace Web.Api.Database.Migrations
                         .HasColumnType("character varying(16)")
                         .HasColumnName("difficulty");
 
+                    b.Property<Guid?>("DraftOfProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("draft_of_problem_id");
+
                     b.Property<string>("GraderKind")
                         .IsRequired()
                         .HasMaxLength(32)
@@ -141,9 +145,14 @@ namespace Web.Api.Database.Migrations
                     b.HasKey("Id")
                         .HasName("pk_problems");
 
+                    b.HasIndex("DraftOfProblemId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_problems_draft_of_problem_id");
+
                     b.HasIndex("Slug")
                         .IsUnique()
-                        .HasDatabaseName("ix_problems_slug");
+                        .HasDatabaseName("ix_problems_slug")
+                        .HasFilter("draft_of_problem_id IS NULL");
 
                     b.HasIndex("Status", "Track", "SortOrder")
                         .HasDatabaseName("ix_problems_status_track_sort_order");
@@ -538,6 +547,12 @@ namespace Web.Api.Database.Migrations
 
             modelBuilder.Entity("Web.Api.Features.Problems.Problem", b =>
                 {
+                    b.HasOne("Web.Api.Features.Problems.Problem", null)
+                        .WithMany()
+                        .HasForeignKey("DraftOfProblemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_problems_problems_draft_of_problem_id");
+
                     b.OwnsOne("Web.Api.Features.Problems.ProblemLimits", "Limits", b1 =>
                         {
                             b1.Property<Guid>("ProblemId");

@@ -60,6 +60,13 @@ public sealed class Problem : Entity
 
     public DateTime? PublishedAt { get; private set; }
 
+    /// <summary>
+    /// Set only on the <b>draft copy</b> of a Published problem (DM-08): the problem it replaces when published (3A.4).
+    /// A copy shares its original's slug (the unique slug index covers originals only) and is never visible to
+    /// learners: every learner path and the bundle publisher read Published problems only.
+    /// </summary>
+    public Guid? DraftOfProblemId { get; private set; }
+
     public static Problem CreateDraft(ProblemContent content, DateTime createdAt)
     {
         var problem = new Problem
@@ -117,6 +124,63 @@ public sealed class Problem : Entity
 
         return Result.Success();
     }
+
+    /// <summary>
+    /// Replaces the content of a Draft (an unpublished problem or a draft copy). Published content never changes in
+    /// place (DM-08: edit its draft copy); Archived content is frozen. A draft copy keeps its original's slug.
+    /// </summary>
+    public Result Update(ProblemContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+
+        if (Status != ProblemStatus.Draft)
+        {
+            return Result.Failure(ProblemErrors.NotEditable(Slug, Status));
+        }
+
+        if (DraftOfProblemId is not null && !string.Equals(content.Slug, Slug, StringComparison.Ordinal))
+        {
+            return Result.Failure(ProblemErrors.SlugLocked(Slug));
+        }
+
+        Apply(content);
+        return Result.Success();
+    }
+
+    /// <summary>
+    /// The draft copy that carries edits of this Published problem (DM-08) until it is published over it (3A.4). The
+    /// caller copies the tests (<see cref="TestCase.CopyTo"/>); the slug can't change once published.
+    /// </summary>
+    public Result<Problem> CreateDraftCopy(ProblemContent content, DateTime createdAt)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+
+        if (Status != ProblemStatus.Published)
+        {
+            return Result.Failure<Problem>(ProblemErrors.NotEditable(Slug, Status));
+        }
+
+        if (!string.Equals(content.Slug, Slug, StringComparison.Ordinal))
+        {
+            return Result.Failure<Problem>(ProblemErrors.SlugLocked(Slug));
+        }
+
+        var copy = new Problem
+        {
+            Id = Guid.CreateVersion7(),
+            Status = ProblemStatus.Draft,
+            Version = 0,
+            CreatedAt = createdAt,
+            DraftOfProblemId = Id
+        };
+        copy.Apply(content);
+
+        return copy;
+    }
+
+    /// <summary>Only Drafts are deleted (an unpublished problem, or a draft copy = discarding the edits); Published ones are archived.</summary>
+    public Result EnsureDeletable() =>
+        Status == ProblemStatus.Draft ? Result.Success() : Result.Failure(ProblemErrors.CannotDelete(Slug, Status));
 
     private void Apply(ProblemContent content)
     {

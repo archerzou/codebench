@@ -14,7 +14,10 @@ internal sealed class ProblemConfiguration : IEntityTypeConfiguration<Problem>
         builder.HasKey(p => p.Id);
 
         builder.Property(p => p.Slug).HasMaxLength(64).IsRequired();
-        builder.HasIndex(p => p.Slug).IsUnique();
+        // Unique among originals; a draft copy (DM-08) shares its original's slug. One draft copy per problem.
+        builder.HasIndex(p => p.Slug).IsUnique().HasFilter("draft_of_problem_id IS NULL");
+        builder.HasOne<Problem>().WithMany().HasForeignKey(p => p.DraftOfProblemId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(p => p.DraftOfProblemId).IsUnique();
 
         builder.Property(p => p.Title).HasMaxLength(200).IsRequired();
         builder.Property(p => p.Track).HasConversion<string>().HasMaxLength(32);

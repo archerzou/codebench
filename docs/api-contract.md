@@ -60,14 +60,14 @@ Hidden tests: only `name`, `passed`, timings and a generic message — never arg
 | Method | Route | Extra permission | Slice |
 | --- | --- | --- | --- |
 | GET | `/admin/stats?days=14` | `stats:read` | `GetAdminStats` |
-| GET | `/admin/problems?status=&track=&q=&page=` | – | `ListProblems` |
-| GET | `/admin/problems/{id}` (incl. hidden tests, reference) | – | `GetProblemForEdit` |
-| POST | `/admin/problems` (creates Draft) | `problems:write` | `CreateProblem` |
-| PUT | `/admin/problems/{id}` with `If-Match` | `problems:write` | `UpdateProblem` |
+| GET | `/admin/problems?status=&track=&q=&page=&pageSize=` → `PagedList` of every status; a draft copy shows as `draftId` on its original | – | `ListProblems` |
+| GET | `/admin/problems/{id}` (incl. hidden tests, reference; `ETag` header + body; `draftId` / `draftOfProblemId`) | – | `GetProblemForEdit` |
+| POST | `/admin/problems` (creates Draft) → 201 + `Location` + `ETag` · 409 `Problems.SlugTaken` | `problems:write` | `CreateProblem` |
+| PUT | `/admin/problems/{id}` with `If-Match: "<etag>"` (missing → 400) → 200 `{ id, eTag, draftOfProblemId }`. Draft: edited in place. **Published: the edit becomes its draft copy** (new `id`; learners keep the live version). 409 `Problems.VersionMismatch` (stale) · `DraftExists` · `NotEditable` (archived) · 400 `SlugLocked` (slug of an ever-published problem) | `problems:write` | `UpdateProblem` |
 | POST | `/admin/problems/{id}/validate` | `problems:write` | `ValidateProblem` |
 | POST | `/admin/problems/{id}/publish` | `problems:publish` | `PublishProblem` |
-| POST | `/admin/problems/{id}/archive` | `problems:publish` | `ArchiveProblem` |
-| DELETE | `/admin/problems/{id}` (Drafts only) | `problems:delete` | `DeleteProblem` |
+| POST | `/admin/problems/{id}/archive` → 204 (idempotent; also deletes its draft copy; clears `problems:*`) · Draft → 409 | `problems:publish` | `ArchiveProblem` |
+| DELETE | `/admin/problems/{id}` (Drafts only, incl. a draft copy = discard edits) → 204 · else 409 `Problems.CannotDelete` | `problems:delete` | `DeleteProblem` |
 | POST/PUT/DELETE | `/admin/problems/{id}/tests[/{testId}]` | `tests:write` | `CreateTestCase`, `UpdateTestCase`, `DeleteTestCase` |
 | PUT | `/admin/problems/{id}/tests/order` | `tests:write` | `ReorderTestCases` |
 | POST / GET | `/admin/problems/import`, `/admin/problems/{id}/export` | `problems:write` | `ImportProblemYaml`, `ExportProblemYaml` |

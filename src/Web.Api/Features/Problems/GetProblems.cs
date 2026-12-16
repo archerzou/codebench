@@ -148,8 +148,7 @@ public static class GetProblems
     {
         public void MapEndpoint(IEndpointRouteBuilder app)
         {
-            // Enums bind as strings: the built-in enum binding is case-sensitive, so it would reject the very
-            // camelCase values this API returns ("algorithms", "easy").
+            // Enums bind as strings and parse with EnumQuery (case-insensitive).
             app.MapGet("problems", async (
                 string? track,
                 string? difficulty,
@@ -160,7 +159,7 @@ public static class GetProblems
                 IQueryHandler<Query, PagedList<Response>> handler,
                 CancellationToken cancellationToken) =>
             {
-                if (!TryParseFilter(track, out Track? trackFilter) || !TryParseFilter(difficulty, out Difficulty? difficultyFilter))
+                if (!EnumQuery.TryParse(track, out Track? trackFilter) || !EnumQuery.TryParse(difficulty, out Difficulty? difficultyFilter))
                 {
                     return CustomResults.Problem(ProblemErrors.InvalidFilter);
                 }
@@ -174,25 +173,6 @@ public static class GetProblems
             .Produces<PagedList<Response>>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .WithTags(Tags.Problems);
-        }
-
-        /// <summary>Absent → no filter; a named member (any case) → that value; anything else (incl. numbers) → invalid.</summary>
-        private static bool TryParseFilter<TEnum>(string? value, out TEnum? result)
-            where TEnum : struct, Enum
-        {
-            result = null;
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return true;
-            }
-
-            if (value.Any(char.IsAsciiDigit) || !Enum.TryParse(value.Trim(), ignoreCase: true, out TEnum parsed) || !Enum.IsDefined(parsed))
-            {
-                return false;
-            }
-
-            result = parsed;
-            return true;
         }
     }
 }

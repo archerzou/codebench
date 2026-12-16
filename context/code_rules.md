@@ -378,7 +378,10 @@ succeeds and an attempt is lost).
 ### DM-08 🟠 Published content is immutable
 
 A Published problem version never changes in place. Edits go to a Draft; Publish increments `Version` and
-writes a new bundle. Submissions record `ProblemVersion`.
+writes a new bundle. Submissions record `ProblemVersion`. Editing a Published problem creates its **draft copy**
+(a Draft `Problem` row with `DraftOfProblemId` → the original, same slug, copied tests; `UpdateProblem`, 3A.2):
+`Problem.Update` refuses anything but a Draft, and only Drafts' tests change (3A.3).
+**Check:** `IntegrationTests/Admin/UpdateProblemTests` (live content unchanged after an edit).
 
 ---
 
