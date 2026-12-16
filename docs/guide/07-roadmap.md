@@ -78,7 +78,9 @@ Build in eight phases, each ending in something that runs: a walking skeleton fi
 - [ ] Progress, streaks and XP from `UserProblemProgress`.
 - [ ] Learning paths: ordered problem lists with prerequisites.
 - [ ] Plans and permissions (Free vs Pro tracks).
-- [ ] Payments in sandbox mode: Paddle (merchant of record, handles global sales tax) or Stripe test mode (available in New Zealand; you handle tax registration yourself). Not tax advice; check before charging real money.
+- [ ] Payments in sandbox mode: Paddle (merchant of record, handles global sales tax) or Stripe test mode (available in New Zealand; you handle tax registration yourself). Not tax advice; check before charging real money. **Chosen: Paddle** (ADR 0008).
+- [ ] Billing self-service through Paddle's hosted customer portal ("Manage billing" on `/me`); no billing screens of our own.
+- [ ] Account page sections: plan card, billing, sign-in & security (Clerk's profile modal), progress, privacy note. Other account-page ideas (referrals, certificates, email preferences) wait for a trigger: build plan 7.7.
 - [ ] Optional public preview through a free Cloudflare Tunnel, with Clerk switched to a production instance on your own domain.
 
 ## Working with Claude Code
