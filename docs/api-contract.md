@@ -19,7 +19,7 @@ against build plan §1.6/§2.2, guides 02/09 and `src/Contracts` (subjects and v
 | GET | `/submissions/{id}` | – | `SubmissionResult` · 404 `Submissions.NotFound` | owner with `submissions:read-own` (foreign id → 404); anonymous runs readable by their unguessable id | `Submissions/GetSubmission` | 2 |
 | GET | `/me/submissions` | `problemId?`, `page` (≥ 1; any page past the end, up to `int` max, is an empty page), `pageSize` (1–100, default 20) | `PagedList<SubmissionSummary>`, newest first, Runs + Submits | `submissions:read-own` | `Submissions/GetMySubmissions` | 2 |
 | GET | `/me/progress` | – | `Progress` | signed in | `Progress/GetProgress` | 7 |
-| POST | `/webhooks/paddle` | Paddle-signed notification (subscription created / activated / updated / canceled / past due; others ignored) | 204 applied or ignored · 400 bad signature / payload · 503 webhook secret unset | signature | `Users/HandlePaddleWebhook` (sets `User.Plan`) | 7 |
+| POST | `/webhooks/paddle` | Paddle-signed notification (subscription created / activated / updated / canceled / past due; others ignored) | **200** applied or ignored (Paddle counts only 200 as delivered; 204 would be retried) · 400 bad signature / payload · 503 webhook secret unset | signature | `Users/HandlePaddleWebhook` (sets `User.Plan`) | 7 |
 | GET | `/health` | – | health report (Postgres, Redis, NATS) | anonymous | – | 1 |
 
 ### Shapes

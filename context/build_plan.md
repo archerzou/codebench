@@ -694,10 +694,11 @@ unlocks (derived from `permissions[]` in `GET /me`, no new endpoint), the limits
 
 ### 7.4 Payments (sandbox only)  ·  ADR 0008
 Paddle sandbox; checkout with the public client token only; the signed webhook slice changes `User.Plan`
-(subscription created/activated → Pro; canceled or past due after retries → Free). **Billing self-service is
-Paddle's hosted customer portal**: "Manage billing" on `/me` links to `PADDLE_CUSTOMER_PORTAL_URL` (public; sandbox
-and live differ). Payment method, invoices, plan changes and cancellation all happen there; CodeBench builds no
-billing screens. **RA-05 (ext.)**: only the public client token and the portal URL appear in the bundle. Not tax
+(subscription created/activated → Pro; canceled or past due after retries → Free) and answers **200** to every
+verified notification (Paddle retries anything else, 204 included). **Billing self-service is Paddle's hosted
+customer portal**: "Manage billing" on `/me` links to `PADDLE_CUSTOMER_PORTAL_URL` (public; sandbox and live differ).
+Payment method, invoices and cancellation happen there; CodeBench builds no billing screens. One paid plan, so no
+plan changes (portal plan changes would need product collections + an authenticated portal session; ADR 0008). **RA-05 (ext.)**: only the public client token and the portal URL appear in the bundle. Not tax
 advice.
 
 ### 7.5 Optional public preview
@@ -710,8 +711,10 @@ Wireframe `docs/design/wireframes/account.md` first. `/me` becomes a column of s
 - **Sign-in & security:** one button → Clerk's `openUserProfile()` (email, password, GitHub, active sessions,
   delete account). No API work: deleting the Clerk account already soft-deletes our `User` through the
   `user.deleted` webhook (`User.MarkDeleted`). Verify that path end to end once.
-- **Privacy:** CodeBench sets only necessary storage (Clerk session cookies, theme and drafts in
-  `localStorage`) and runs no client analytics, so there is no consent banner. One sentence on `/me` plus the
+- **Privacy:** CodeBench sets only necessary storage: Clerk session cookies; in `localStorage` the theme
+  (`codebench-theme`), code drafts (`codebench-drafts`) and the editor layout (`codebench-editor-layout`); in
+  `sessionStorage`, for one tab only, the code of a signed-out Submit while the learner signs in. It runs no client
+  analytics, so there is no consent banner. One sentence on `/me` plus the
   list on `/legal/privacy`. Adding any client analytics later brings a consent setting with it.
 
 ### 7.7 Not scheduled (more cost than value right now)
