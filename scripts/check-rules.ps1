@@ -190,6 +190,15 @@ foreach ($f in $sliceFiles) {
     $region = Get-EndpointRegion $f
     if (-not $region) { continue }
     if ($region -match 'ApplicationDbContext|SaveChangesAsync|\.Users\.|\.Problems\.|\.Submissions\.') { $ep03 += "$($f.Name)  data access in Endpoint" }
+    # Admin slices (3A.1): mapped inside the /admin group, which makes the auth decision (admin:access) and tags them;
+    # they may add a permission, never AllowAnonymous (it would skip the group's check). Only Features/Admin has them.
+    $inAdmin = (Norm $f.FullName) -match '/Features/Admin/'
+    if ($region -match 'IAdminEndpoint') {
+        if (-not $inAdmin) { $ep04 += "$($f.Name)  IAdminEndpoint outside Features/Admin" }
+        if ($region -match 'AllowAnonymous') { $ep04 += "$($f.Name)  AllowAnonymous on an admin endpoint bypasses admin:access" }
+        continue
+    }
+    if ($inAdmin) { $ep04 += "$($f.Name)  Features/Admin endpoint must implement IAdminEndpoint (mapped inside /admin)" }
     if ($region -notmatch 'RequireAuthorization|HasPermission|AllowAnonymous') { $ep04 += "$($f.Name)  no explicit auth decision" }
     if ($region -notmatch 'WithTags\(Tags\.') { $ep05 += "$($f.Name)  no .WithTags(Tags.X)" }
 }

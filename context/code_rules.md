@@ -164,7 +164,7 @@ They communicate only through NATS and the records in `src/Contracts`.
 | Entity, enum, `{Entity}Errors`, domain event, `{Feature}CacheKeys` | `Features/{Feature}/` | `Submission`, `Verdict`, `SubmissionErrors` |
 | A rule or builder shared by slices (static, no DI) | `Features/{Feature}/` — the feature that owns the concept | `ProblemAccess`, `GradingJob`, `GraderKindExtensions` |
 | Primitives every slice uses | `Common/` (root) | `Result`, `Error`, `Entity`, `PagedList<T>`, `JsonText` |
-| Endpoint plumbing (filters, `IEndpoint`, `Tags`, endpoint extensions) | `Common/Endpoints/` | `IdempotencyFilter`, `EndpointExtensions` |
+| Endpoint plumbing (filters, `IEndpoint`, `IAdminEndpoint`, `Tags`, endpoint extensions) | `Common/Endpoints/` | `IdempotencyFilter`, `EndpointExtensions` |
 | Registration/pipeline extensions, **one class per concern** | `Common/Extensions/{Concern}Extensions.cs` | `CorsExtensions`, `RateLimitingExtensions`, `OpenTelemetryExtensions`, `ResultExtensions` |
 | OpenAPI document + UI | `Common/OpenApi/` | `OpenApiExtensions`, `BearerSecuritySchemeTransformer` |
 | Middleware / decorators / caching helpers | `Common/Middleware/`, `Common/Behaviors/`, `Common/Caching/` | `SecurityHeadersMiddleware`, `HybridCacheExtensions` |
@@ -513,7 +513,11 @@ writes to the DB inside the endpoint is an illustration, not the pattern.
 
 Exactly one of `.RequireAuthorization()`, `.HasPermission(Permissions.X)`, or `.AllowAnonymous()`
 (anonymous is a deliberate choice, visible in review). Admin endpoints map inside the `/admin` group that
-requires `admin:access`, then add their extra permission per endpoint.
+requires `admin:access`, then add their extra permission per endpoint: an admin slice's `Endpoint` implements
+**`IAdminEndpoint`** (`MapEndpoint(RouteGroupBuilder admin)`, routes relative to `/admin`), and `MapEndpoints` maps
+every one of them into the single group (sign-in + `admin:access` + `Tags.Admin`). Only `Features/Admin/` has
+them, `Features/Admin/` has no `IEndpoint`, and an admin endpoint never calls `.AllowAnonymous()` (it would skip
+the group's check).
 
 | Route | Decision |
 |---|---|
@@ -521,8 +525,11 @@ requires `admin:access`, then add their extra permission per endpoint.
 | `POST /runs` | `AllowAnonymous` for free problems + `anonymous-runs` rate limit |
 | `POST /webhooks/*` | `AllowAnonymous` + signature + `ExcludeFromDescription()` |
 | everything else | `RequireAuthorization` / `HasPermission` |
+| `/admin/*` | the group (`admin:access`) + optional `.HasPermission(Permissions.X)` |
 
-**Check:** `check-rules.ps1` EP-04.
+**Check:** `check-rules.ps1` EP-04 (incl. the admin rules); `ArchitectureTests` `AdminEndpoints_Should_LiveInFeaturesAdmin`,
+`FeaturesAdmin_Should_MapOnlyThroughTheAdminGroup`; integration `Common/Endpoints/AdminRouteGroupTests` (every
+`/admin/*` route carries `admin:access`, the Admin tag, no anonymous access).
 
 ---
 
@@ -832,7 +839,7 @@ sets JSON headers, and turns non-2xx responses into `ApiError` parsed from RFC 7
 
 `window.__CONFIG__` (written by `docker/40-config.sh` at container start) with `import.meta.env.VITE_*`
 fallback, read **only** in `config.ts`. Allowed: `API_URL`, `MARKETING_URL`, `CLERK_PUBLISHABLE_KEY`,
-Paddle client token / Stripe publishable key. Never anything named `*SECRET*`, `*PASSWORD*` or a server
+Paddle client token / Stripe publishable key, Paddle customer portal URL (ADR 0008). Never anything named `*SECRET*`, `*PASSWORD*` or a server
 `*API_KEY*`. **Check:** `check-rules.ps1` FE-05/FE-06 + REA bundle audit (guide 01).
 
 ---

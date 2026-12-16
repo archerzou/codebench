@@ -165,7 +165,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 );
 ```
 
-Routes: `/` (catalog), `/problems/:slug` (editor, public for free problems), `/sign-in/*` and `/sign-up/*` (Clerk's `<SignIn routing="path" path="/sign-in" />`), `/me` (progress, wrapped in `<Show when="signed-in">` / `<RedirectToSignIn />`).
+Routes: `/` (catalog), `/problems/:slug` (editor, public for free problems), `/sign-in/*` and `/sign-up/*` (Clerk's `<SignIn routing="path" path="/sign-in" />`), `/me` (account: plan, "Manage billing" → Paddle customer portal, "Sign-in & security" → Clerk `openUserProfile()`, progress; wrapped in `<Show when="signed-in">` / `<RedirectToSignIn />`).
 
 ### API client
 

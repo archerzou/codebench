@@ -17,6 +17,7 @@ You need accounts with two third-party services to run the MVP (Clerk and GitHub
 | Paddle (option A) | Phase 7 | Client-side token (sandbox) | `test_...` | No | Same page | Web app (Paddle.js checkout) |
 | Paddle (option A) | Phase 7 | Notification (webhook) secret key | `pdl_ntfset_...` | **Yes** | Developer tools → Notifications → destination | API (`/webhooks/paddle` verification) |
 | Paddle (option A) | Phase 7 | Price IDs for Pro / Pro+ | `pri_...` | No | Catalog → Prices | API + web app |
+| Paddle (option A) | Phase 7 | Customer portal URL | `https://…` (sandbox and live differ) | No | Dashboard → customer portal settings | Web app ("Manage billing" link, ADR 0008) |
 | Stripe (option B) | Phase 7 | Publishable key | `pk_test_...` | No | Dashboard → Developers → API keys | Web app |
 | Stripe (option B) | Phase 7 | Secret key | `sk_test_...` | **Yes** | Same page | API |
 | Stripe (option B) | Phase 7 | Webhook signing secret | `whsec_...` | **Yes** | Developers → Webhooks, or `stripe listen` locally | API (`/webhooks/stripe`) |
@@ -96,6 +97,7 @@ PADDLE_CLIENT_TOKEN=                 # public, test_...
 PADDLE_WEBHOOK_SECRET=               # SECRET
 PADDLE_PRICE_PRO=
 PADDLE_PRICE_PRO_PLUS=
+PADDLE_CUSTOMER_PORTAL_URL=          # public; "Manage billing" link (ADR 0008)
 STRIPE_PUBLISHABLE_KEY=              # public, pk_test_...
 STRIPE_SECRET_KEY=                   # SECRET sk_test_...
 STRIPE_WEBHOOK_SECRET=               # SECRET whsec_...
@@ -158,6 +160,7 @@ ADMIN_API_KEY=                       # SECRET
 | `MARKETING_URL` | `${MARKETING_URL}` | |
 | `CLERK_PUBLISHABLE_KEY` | `${CLERK_PUBLISHABLE_KEY}` | Publishable, not secret |
 | `PADDLE_CLIENT_TOKEN` or `STRIPE_PUBLISHABLE_KEY` | from `.env` | Phase 7; public tokens only |
+| `PADDLE_CUSTOMER_PORTAL_URL` | from `.env` | Phase 7; public link to Paddle's hosted portal (ADR 0008) |
 
 Never add a variable whose name contains `SECRET`, `API_KEY` (server keys) or `PASSWORD` to the web container: anything in `config.js` is readable by every visitor.
 

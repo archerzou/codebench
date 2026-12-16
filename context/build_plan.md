@@ -683,19 +683,52 @@ Each grader: harness code, image (or flag), hostile-suite cases, one original pr
 designed in `docs/design/` first.
 
 ### 7.2 Learning paths
-Ordered problem lists with prerequisites (entity + admin CRUD + learner view).
+Ordered problem lists with prerequisites (entity + admin CRUD + learner view). The learner view records
+when a path is finished (`CompletedAt` per user and path) and shows "Completed on …". That's the cheap first
+step towards certificates (7.7).
 
 ### 7.3 Plans & permissions
-Free vs Pro tracks mapped to permissions; `GetProblem` enforces.
+Free vs Pro tracks mapped to permissions; `GetProblem` enforces. `/me` gets a **plan card**: plan, the tracks it
+unlocks (derived from `permissions[]` in `GET /me`, no new endpoint), the limits that apply (per-minute rate limits,
+2 Submits in flight), and "Upgrade" (Free only) → checkout (7.4.2).
 
-### 7.4 Payments (sandbox only)
-Paddle **or** Stripe test mode; checkout with the public token only; signed webhook slice changes
-`User.Plan`. **RA-05 (ext.)**: only the public payment token appears in the bundle. Not tax advice.
+### 7.4 Payments (sandbox only)  ·  ADR 0008
+Paddle sandbox; checkout with the public client token only; the signed webhook slice changes `User.Plan`
+(subscription created/activated → Pro; canceled or past due after retries → Free). **Billing self-service is
+Paddle's hosted customer portal**: "Manage billing" on `/me` links to `PADDLE_CUSTOMER_PORTAL_URL` (public; sandbox
+and live differ). Payment method, invoices, plan changes and cancellation all happen there; CodeBench builds no
+billing screens. **RA-05 (ext.)**: only the public client token and the portal URL appear in the bundle. Not tax
+advice.
 
 ### 7.5 Optional public preview
 Cloudflare Tunnel + Clerk production instance on your own domain.
 
-> **Verify:** a sandbox payment flips a user to Pro and unlocks a Pro track; progress and streaks render.
+### 7.6 Account page (`/me`)  ·  `docs/design/`
+Wireframe `docs/design/wireframes/account.md` first. `/me` becomes a column of section cards: **Plan** (7.3) ·
+**Billing** (7.4: "Manage billing", or "No subscription" on Free) · **Sign-in & security** · **Progress** (link to
+7.1) · **Privacy**. Mostly frontend:
+- **Sign-in & security:** one button → Clerk's `openUserProfile()` (email, password, GitHub, active sessions,
+  delete account). No API work: deleting the Clerk account already soft-deletes our `User` through the
+  `user.deleted` webhook (`User.MarkDeleted`). Verify that path end to end once.
+- **Privacy:** CodeBench sets only necessary storage (Clerk session cookies, theme and drafts in
+  `localStorage`) and runs no client analytics, so there is no consent banner. One sentence on `/me` plus the
+  list on `/legal/privacy`. Adding any client analytics later brings a consent setting with it.
+
+### 7.7 Not scheduled (more cost than value right now)
+Ideas that come up for an account page. Each one gets planned only when its trigger happens:
+
+| Idea | Why not now | Trigger / first step |
+| --- | --- | --- |
+| Referral invites with reward time | Reward ledger, abuse limits (self-referral, throwaway accounts), granting free time on top of a Paddle subscription, emails | Real users (7.5) |
+| Path certificates (public page, optional name) | Needs 7.2, a public verification page, an opt-in display name, an image/PDF | 7.2's `CompletedAt` is the first step |
+| Email preferences | CodeBench sends no reminder or digest email (`LoggingEmailSender` only) | The first non-transactional email ships with an opt-out on `/me` and an unsubscribe link |
+| Leaderboard (+ hide-my-name) | No leaderboard planned | If built: pseudonymous by default |
+| Daily usage counters on `/me` | Limits are per-minute rate limits and an in-flight cap, not daily quotas, so there's nothing to count | The plan card states the limits as text (7.3) |
+| Coding-agent / MCP connection | Separate product | — |
+
+> **Verify:** a sandbox payment flips a user to Pro and unlocks a Pro track; "Manage billing" opens the Paddle
+> portal and a cancellation there flips the user back to Free through the webhook; progress and streaks render;
+> deleting the account from "Sign-in & security" soft-deletes the user.
 
 ---
 

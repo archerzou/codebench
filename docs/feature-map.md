@@ -27,4 +27,7 @@ says where each feature is specified. Phases follow [guide/07-roadmap.md](guide/
 | Architecture / secure coding / test writing | guide 03 | NetArchTest rules; adversarial suites; mutant-killing user tests | 6 |
 | Progress, streaks, XP | guide 07 §7 | `UserProblemProgress`, `GET /me/progress` | 7 |
 | Learning paths | guide 07 §7 | Ordered problem lists with prerequisites | 7 |
-| Plans + payments | guide 07 §7, 08 | Free vs Pro permissions; Paddle sandbox or Stripe test mode | 7 |
+| Plans + payments | guide 07 §7, 08, ADR 0008 | Free vs Pro permissions; Paddle sandbox checkout; signed webhook sets `User.Plan` | 7 |
+| Billing self-service | ADR 0008 | "Manage billing" → Paddle's hosted customer portal (payment method, invoices, cancel); no billing UI of our own | 7 |
+| Account page | build plan 7.6 | `/me` sections: plan card · billing · sign-in & security (Clerk profile modal, account deletion) · progress · privacy note | 7 |
+| Not scheduled | build plan 7.7 | Referral invites, path certificates, email preferences, leaderboard privacy, daily usage counters, agent connection, each with the trigger that would bring it in | — |

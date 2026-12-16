@@ -22,7 +22,7 @@ Every screen CodeBench ships, with its job and its one primary action. Built fro
 | `/` | Catalog: filter by track / difficulty / search, see budgets-at-a-glance and (7) solved state | Open a problem | anonymous | 1 | [catalog.md](wireframes/catalog.md) |
 | `/problems/:slug` | Editor: statement + budgets, Monaco, results | Run (free problems anonymous) / Submit | anonymous for free | 1–2 | [editor.md](wireframes/editor.md) |
 | `/sign-in/*`, `/sign-up/*` | Clerk components, themed with our tokens | Sign in | — | 1 | Clerk `appearance` from tokens |
-| `/me` | Account: email, role, plan; (2) recent submissions; (7) progress | — | signed in | 1 → 7 | when 2.11 starts |
+| `/me` | Account: email, role, plan; (2) recent submissions; (7) section cards: plan (+ Upgrade), billing (→ Paddle customer portal), sign-in & security (→ Clerk profile), progress, privacy | Upgrade (Free) · Manage billing (Pro) | signed in | 1 → 7 | `account.md` in 7.6.1 |
 | `/me/progress` | Solved, attempts, streak, XP | Continue a path | signed in | 7 | in 7.1.2 |
 | `/paths`, `/paths/:id` | Learning paths with prerequisites | Start next problem | signed in | 7 | in 7.2 |
 | `/admin` … | Dashboard, problems table, problem editor, users, submissions, audit log | per page | `admin:access` | 3A | in 3A.8.1 |
