@@ -68,7 +68,7 @@ jobs:
       - name: Wait for the API
         run: curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors http://api.codebench.localhost/health
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
