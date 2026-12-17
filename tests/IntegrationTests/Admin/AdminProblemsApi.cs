@@ -8,6 +8,7 @@ using NATS.Client.ObjectStore;
 using Web.Api.Database;
 using Web.Api.Features.Admin;
 using Web.Api.Features.Problems;
+using Web.Api.Features.Submissions;
 using Web.Api.Messaging;
 
 namespace IntegrationTests.Admin;
@@ -59,6 +60,27 @@ internal static class AdminProblemsApi
         db.TestCases.AddRange(tests.Select((t, i) => TestCase.Create(problem.Id, i, t)));
         await db.SaveChangesAsync();
         return problem;
+    }
+
+    /// <summary>A graded Submit with one visible and one hidden result (the hidden one carries a message and details).</summary>
+    public static async Task<Submission> AddGradedSubmitAsync(ApplicationDbContext db, Guid userId, Guid problemId, Verdict verdict, string code = "public class Solution { }")
+    {
+        var submission = Submission.Create(userId, problemId, 1, SubmissionKind.Submit, code, DateTime.UtcNow);
+        submission.MarkGraded(verdict, null, DateTime.UtcNow);
+        db.Submissions.Add(submission);
+        db.SubmissionTestResults.AddRange(
+            SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent { TestName = "Example", IsHidden = false, Passed = true, ElapsedMicros = 5 }),
+            SubmissionTestResult.Create(submission.Id, new SubmissionTestResultContent
+            {
+                TestName = "Secret",
+                IsHidden = true,
+                Passed = false,
+                ElapsedMicros = 9,
+                Message = "expected 42, got 41",
+                DetailsJson = """{"expected":42,"actual":41}"""
+            }));
+        await db.SaveChangesAsync();
+        return submission;
     }
 
     /// <summary>Starts a validation run (3A.4) and returns its id (202 contract).</summary>

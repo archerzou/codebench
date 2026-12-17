@@ -101,11 +101,15 @@ public static class DependencyInjection
     {
         string? connectionString = configuration.GetConnectionString("Database");
 
+        // Scoped: it reads the request's IUserContext (the acting user) for each audit row (3A.6).
+        services.AddScoped<AuditInterceptor>();
+
         services.AddDbContext<ApplicationDbContext>(
-            options => options
+            (serviceProvider, options) => options
                 .UseNpgsql(connectionString, npgsqlOptions =>
                     npgsqlOptions.MigrationsHistoryTable(HistoryRepository.DefaultTableName, Schemas.Default))
-                .UseSnakeCaseNamingConvention());
+                .UseSnakeCaseNamingConvention()
+                .AddInterceptors(serviceProvider.GetRequiredService<AuditInterceptor>()));
 
         return services;
     }

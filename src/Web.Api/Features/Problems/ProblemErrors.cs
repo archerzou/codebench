@@ -76,6 +76,11 @@ public static class ProblemErrors
         "Problems.NotValidated",
         $"The problem '{slug}' can't be published: {reason}. Run Validate on the current draft first");
 
+    /// <summary>An imported <c>problem.yaml</c> that isn't readable or breaks a content rule (3A.5); the detail says which.</summary>
+    public static Error InvalidYaml(string detail) => Error.Problem(
+        "Problems.InvalidYaml",
+        detail);
+
     public static Error CannotDelete(string slug, ProblemStatus status) => Error.Conflict(
         "Problems.CannotDelete",
         $"The problem '{slug}' is {status}; only drafts can be deleted (archive a published problem)");
