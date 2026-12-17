@@ -290,7 +290,9 @@ public sealed class ProblemTests
 
         ProblemContent roundTrip = Problem.CreateDraft(content, CreatedAt).ToContent();
 
-        roundTrip.ShouldBeEquivalentTo(content);
+        // Tags element by element (the compiler's read-only collection compares by reference); the rest as a record.
+        roundTrip.Tags.ShouldBe(content.Tags);
+        (roundTrip with { Tags = content.Tags }).ShouldBe(content);
     }
 
     [Theory]

@@ -165,6 +165,60 @@ namespace Web.Api.Database.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Web.Api.Features.Problems.ProblemValidation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CompilerOutput")
+                        .HasMaxLength(16000)
+                        .HasColumnType("character varying(16000)")
+                        .HasColumnName("compiler_output");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("fingerprint");
+
+                    b.Property<Guid>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<string>("ResultsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("results_json");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Verdict")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("verdict");
+
+                    b.HasKey("Id")
+                        .HasName("pk_problem_validations");
+
+                    b.HasIndex("ProblemId", "CreatedAt")
+                        .HasDatabaseName("ix_problem_validations_problem_id_created_at");
+
+                    b.ToTable("problem_validations", "public");
+                });
+
             modelBuilder.Entity("Web.Api.Features.Problems.TestCase", b =>
                 {
                     b.Property<Guid>("Id")
@@ -576,6 +630,16 @@ namespace Web.Api.Database.Migrations
 
                     b.Navigation("Limits")
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Web.Api.Features.Problems.ProblemValidation", b =>
+                {
+                    b.HasOne("Web.Api.Features.Problems.Problem", null)
+                        .WithMany()
+                        .HasForeignKey("ProblemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_problem_validations_problems_problem_id");
                 });
 
             modelBuilder.Entity("Web.Api.Features.Problems.TestCase", b =>

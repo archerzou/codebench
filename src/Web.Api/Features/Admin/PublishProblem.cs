@@ -132,24 +132,16 @@ public static class PublishProblem
                 .Select(v => new { v.Fingerprint, v.Status })
                 .FirstOrDefaultAsync(cancellationToken);
 
-            string? reason;
-            if (latest is null)
+            bool current = latest is not null
+                && string.Equals(latest.Fingerprint, ProblemFingerprint.Of(draft, tests).Fingerprint, StringComparison.Ordinal);
+            string? reason = (latest?.Status, current) switch
             {
-                reason = "it has never been validated";
-            }
-            else if (!string.Equals(latest.Fingerprint, ProblemFingerprint.Of(draft, tests).Fingerprint, StringComparison.Ordinal))
-            {
-                reason = "it changed since the last validation";
-            }
-            else
-            {
-                reason = latest.Status switch
-                {
-                    ProblemValidationStatus.Pending => "its validation is still running",
-                    ProblemValidationStatus.Failed => "its last validation failed",
-                    _ => null
-                };
-            }
+                (null, _) => "it has never been validated",
+                (_, false) => "it changed since the last validation",
+                (ProblemValidationStatus.Pending, _) => "its validation is still running",
+                (ProblemValidationStatus.Failed, _) => "its last validation failed",
+                _ => null
+            };
 
             return reason is null ? Result.Success() : Result.Failure(ProblemErrors.NotValidated(draft.Slug, reason));
         }

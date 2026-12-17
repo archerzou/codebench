@@ -86,7 +86,7 @@ public static class GetProblemValidation
                 .Where(t => t.ProblemId == query.ProblemId)
                 .OrderBy(t => t.Order)
                 .ToListAsync(cancellationToken);
-            Dictionary<string, TestCase> byName = tests.ToDictionary(t => t.Name, StringComparer.Ordinal);
+            var byName = tests.ToDictionary(t => t.Name, StringComparer.Ordinal);
 
             List<TestResult> results = run.ResultsJson is null
                 ? []

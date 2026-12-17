@@ -118,7 +118,7 @@ public sealed class SubmissionConsumerTests
         if (accepted)
         {
 #pragma warning disable CA2012 // NSubstitute verification: the ValueTask is checked, not consumed
-            _objects.Received(1).GetObjectStoreAsync(Buckets.ProblemBundles, Arg.Any<CancellationToken>());
+            _ = _objects.Received(1).GetObjectStoreAsync(Buckets.ProblemBundles, Arg.Any<CancellationToken>());
 #pragma warning restore CA2012
             await message.DidNotReceiveWithAnyArgs().AckTerminateAsync();
         }
