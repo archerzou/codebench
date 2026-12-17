@@ -18,6 +18,7 @@ public sealed class CreateTestCaseValidatorTests
     {
         { "Content.Name", Valid() with { Name = " " } },
         { "Content.Name", Valid() with { Name = new string('n', 201) } },
+        { "Content.Name", Valid() with { Name = " Example" } },   // would collide with "Example" once results are trimmed
         { "Content.ArgsJson", Valid() with { ArgsJson = "" } },
         { "Content.ArgsJson", Valid() with { ArgsJson = "{\"nums\":[1]}" } },    // an object, not one item per parameter
         { "Content.ArgsJson", Valid() with { ArgsJson = "[1," } },

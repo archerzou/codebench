@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Web.Api.Authorization;
 using Web.Api.Common;
 using Web.Api.Common.Endpoints;
@@ -31,6 +32,10 @@ public static class DeleteProblem
     {
         public async Task<Result> Handle(Command command, CancellationToken cancellationToken)
         {
+            // Same lock as test edits, Validate and Publish (PR #62 review): none of them can find the draft gone mid-way.
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            await db.Database.AcquireForTransactionAsync(ProblemLock.Key(command.Id), cancellationToken);
+
             Problem? problem = await db.Problems.SingleOrDefaultAsync(p => p.Id == command.Id, cancellationToken);
             if (problem is null)
             {
@@ -54,6 +59,7 @@ public static class DeleteProblem
                 return Result.Failure(ProblemErrors.VersionMismatch(problem.Id));
             }
 
+            await transaction.CommitAsync(cancellationToken);
             return Result.Success();
         }
     }

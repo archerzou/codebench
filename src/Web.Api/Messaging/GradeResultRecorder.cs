@@ -123,8 +123,8 @@ internal sealed class GradeResultRecorder(
         List<ValidationTestOutcome> tests = [.. Outcomes(result.Tests)
             .Where(t => !string.IsNullOrWhiteSpace(t.Name))
             .Select(t => new ValidationTestOutcome(
-                t.Name.Trim(),
-                hiddenByName.GetValueOrDefault(t.Name.Trim(), true),   // unknown → hidden
+                t.Name,                                                // exact: the budget lookup matches on it too
+                hiddenByName.GetValueOrDefault(t.Name, true),          // unknown → hidden
                 t.Passed,
                 Math.Max(0, t.ElapsedMicros),
                 Math.Max(0, t.AllocatedBytes),
@@ -161,8 +161,14 @@ internal sealed class GradeResultRecorder(
             return [];
         }
 
+        // Visibility only from the version this submission ran against (PR #62 review): publishing a draft copy replaces the
+        // live tests in place, so a late v1 result must not take v2's flags — a v1 hidden "Secret" could be a visible test
+        // in v2 and leak v1's expected value. One statement checks the version and reads the tests together; once the
+        // problem has moved on, nothing matches and every outcome stays hidden (unknown → hidden).
+        Guid problemId = submission.ProblemId;
+        int version = submission.ProblemVersion;
         Dictionary<string, bool> hiddenByName = await db.TestCases.AsNoTracking()
-            .Where(t => t.ProblemId == submission.ProblemId)
+            .Where(t => t.ProblemId == problemId && db.Problems.Any(p => p.Id == problemId && p.Version == version))
             .ToDictionaryAsync(t => t.Name, t => t.IsHidden, StringComparer.Ordinal, cancellationToken);
 
         HashSet<string> seen = new(StringComparer.Ordinal);

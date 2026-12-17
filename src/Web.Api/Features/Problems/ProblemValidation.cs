@@ -43,7 +43,7 @@ public sealed class ProblemValidation : Entity
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fingerprint);
 
-        return new ProblemValidation
+        var validation = new ProblemValidation
         {
             Id = Guid.CreateVersion7(),
             ProblemId = problemId,
@@ -51,17 +51,20 @@ public sealed class ProblemValidation : Entity
             Status = ProblemValidationStatus.Pending,
             CreatedAt = createdAt
         };
+        validation.Raise(new ProblemValidationCreatedDomainEvent(validation.Id, problemId, fingerprint));
+
+        return validation;
     }
 
     /// <summary>
     /// Pending → Passed when the reference was <see cref="Submissions.Verdict.Accepted"/>, else Failed. A finished
-    /// validation is left alone (a redelivered result changes nothing, MQ-03).
+    /// validation is left alone and the call still succeeds: a redelivered result changes nothing (MQ-03, DM-02).
     /// </summary>
-    public void Complete(Verdict verdict, string? compilerOutput, string? resultsJson, DateTime completedAt)
+    public Result Complete(Verdict verdict, string? compilerOutput, string? resultsJson, DateTime completedAt)
     {
         if (Status != ProblemValidationStatus.Pending)
         {
-            return;
+            return Result.Success();
         }
 
         Status = verdict == Submissions.Verdict.Accepted ? ProblemValidationStatus.Passed : ProblemValidationStatus.Failed;
@@ -69,17 +72,18 @@ public sealed class ProblemValidation : Entity
         CompilerOutput = string.IsNullOrEmpty(compilerOutput) ? null : compilerOutput.Truncate(MaxCompilerOutputLength);
         ResultsJson = resultsJson;
         CompletedAt = completedAt;
+        return Result.Success();
     }
 
-    /// <summary>Pending → Failed without a verdict (the worker sent one this API doesn't know).</summary>
-    public void Fail(DateTime completedAt)
+    /// <summary>Pending → Failed without a verdict (the worker sent one this API doesn't know). Idempotent.</summary>
+    public Result Fail(DateTime completedAt)
     {
-        if (Status != ProblemValidationStatus.Pending)
+        if (Status == ProblemValidationStatus.Pending)
         {
-            return;
+            Status = ProblemValidationStatus.Failed;
+            CompletedAt = completedAt;
         }
 
-        Status = ProblemValidationStatus.Failed;
-        CompletedAt = completedAt;
+        return Result.Success();
     }
 }

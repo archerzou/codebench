@@ -228,6 +228,27 @@ public sealed class GradeResultRecorderTests : BaseHandlerTest
     }
 
     [Fact]
+    public async Task RecordAsync_Should_RedactEveryTest_When_TheProblemMovedToANewVersionMeanwhile()
+    {
+        // PR #62 review: v1 hides "Secret"; v2 (a published draft copy) makes a test of the same name visible. A late v1
+        // result must not take v2's flag and expose v1's hidden expected / actual values.
+        using ApplicationDbContext db = CreateDbContext();
+        (Problem problem, Submission submission) = await PendingAsync(db);                         // v1, Secret hidden
+        Problem copy = problem.CreateDraftCopy(problem.ToContent(), Now).Value;
+        problem.PublishDraftCopy(copy, Now);                                                       // → v2
+        (await db.TestCases.SingleAsync(t => t.ProblemId == problem.Id && t.Name == "Secret")).Update(Test("Secret", hidden: false));
+        await db.SaveChangesAsync();
+        problem.Version.ShouldBe(2);
+        (GradeResultRecorder recorder, _) = Recorder(db);
+
+        await recorder.RecordAsync(Result(submission.Id, "WrongAnswer", Outcome("Example"), Outcome("Secret", passed: false, message: "expected 42")),
+            CancellationToken.None);
+
+        (await db.SubmissionTestResults.AsNoTracking().Where(r => r.SubmissionId == submission.Id).Select(r => r.IsHidden).ToListAsync())
+            .ShouldAllBe(hidden => hidden);
+    }
+
+    [Fact]
     public async Task RecordAsync_Should_RecordAValidationRunOnce_When_TheIdIsAValidation()
     {
         // 3A.4: an admin's validation comes back on results.graded under the validation's id.

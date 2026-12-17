@@ -1,5 +1,7 @@
+using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Hybrid;
 using Web.Api.Authentication;
 using Web.Api.Authorization;
@@ -116,6 +118,13 @@ public static class GetProblem
 
         private static async Task<Response?> LoadAsync(ApplicationDbContext db, string slug, CancellationToken cancellationToken)
         {
+            // One snapshot for the three reads (PR #62 review): publishing a draft copy replaces content and tests in one
+            // commit, and without it a page could pair v1's statement with v2's examples. Read-only: disposed, never committed.
+            // (EF InMemory in handler unit tests has no transactions.)
+            await using IDbContextTransaction? snapshot = db.Database.IsRelational()
+                ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+                : null;
+
             // Explicit projection: ReferenceSolution and hidden tests are never selected (QY-01, QY-04).
             var problem = await db.Problems.AsNoTracking()
                 .Where(p => p.Slug == slug && p.Status == ProblemStatus.Published)

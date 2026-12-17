@@ -2,6 +2,7 @@ using CodeBench.Contracts;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using Web.Api.Authorization;
 using Web.Api.Common;
 using Web.Api.Common.Endpoints;
@@ -51,7 +52,12 @@ public static class ValidateProblem
                 return Result.Failure<Response>(editable.Error);
             }
 
-            Problem problem = await db.Problems.AsNoTracking().SingleAsync(p => p.Id == command.ProblemId, cancellationToken);
+            Problem? problem = await db.Problems.AsNoTracking().SingleOrDefaultAsync(p => p.Id == command.ProblemId, cancellationToken);
+            if (problem is null)
+            {
+                return Result.Failure<Response>(ProblemErrors.NotFoundById(command.ProblemId));
+            }
+
             List<TestCase> tests = await db.TestCases.AsNoTracking()
                 .Where(t => t.ProblemId == problem.Id)
                 .OrderBy(t => t.Order)
@@ -80,7 +86,16 @@ public static class ValidateProblem
 
             db.ProblemValidations.Add(validation);
             db.OutboxMessages.Add(OutboxMessage.Create(Subjects.SubmissionsCreated, job, now));
-            await db.SaveChangesAsync(cancellationToken);   // validation + outbox row together (MQ-01)
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);   // validation + outbox row together (MQ-01)
+            }
+            catch (DbUpdateException exception) when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+            {
+                // An archive discarded this draft copy meanwhile (it holds the original's lock, not the copy's): gone, not 500.
+                return Result.Failure<Response>(ProblemErrors.NotFoundById(command.ProblemId));
+            }
+
             await transaction.CommitAsync(cancellationToken);
 
             return new Response(validation.Id, snapshot.Fingerprint);

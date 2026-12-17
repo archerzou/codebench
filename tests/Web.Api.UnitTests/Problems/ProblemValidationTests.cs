@@ -10,11 +10,23 @@ public sealed class ProblemValidationTests
     private static ProblemValidation Pending() => ProblemValidation.Start(Guid.NewGuid(), new string('f', 64), Now);
 
     [Fact]
+    public void Start_Should_BePendingAndRaiseCreated_When_Started()
+    {
+        var problemId = Guid.NewGuid();
+
+        var validation = ProblemValidation.Start(problemId, new string('c', 64), Now);
+
+        validation.Status.ShouldBe(ProblemValidationStatus.Pending);
+        validation.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProblemValidationCreatedDomainEvent>()
+            .ShouldBe(new ProblemValidationCreatedDomainEvent(validation.Id, problemId, new string('c', 64)));
+    }
+
+    [Fact]
     public void Complete_Should_Pass_When_TheReferenceWasAccepted()
     {
         ProblemValidation validation = Pending();
 
-        validation.Complete(Verdict.Accepted, null, "[]", Now.AddSeconds(3));
+        validation.Complete(Verdict.Accepted, null, "[]", Now.AddSeconds(3)).IsSuccess.ShouldBeTrue();
 
         (validation.Status, validation.Verdict, validation.CompletedAt).ShouldBe((ProblemValidationStatus.Passed, (Verdict?)Verdict.Accepted, (DateTime?)Now.AddSeconds(3)));
     }
@@ -40,8 +52,8 @@ public sealed class ProblemValidationTests
         ProblemValidation validation = Pending();
         validation.Complete(Verdict.Accepted, null, "[1]", Now);
 
-        validation.Complete(Verdict.WrongAnswer, null, "[2]", Now.AddMinutes(1));
-        validation.Fail(Now.AddMinutes(2));
+        validation.Complete(Verdict.WrongAnswer, null, "[2]", Now.AddMinutes(1)).IsSuccess.ShouldBeTrue();   // idempotent, no change
+        validation.Fail(Now.AddMinutes(2)).IsSuccess.ShouldBeTrue();
 
         (validation.Status, validation.ResultsJson).ShouldBe((ProblemValidationStatus.Passed, "[1]"));
     }

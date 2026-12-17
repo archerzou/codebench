@@ -16,7 +16,10 @@ internal sealed class TestCaseContentValidator : AbstractValidator<TestCaseConte
 
     public TestCaseContentValidator()
     {
-        RuleFor(t => t.Name).NotEmpty().MaximumLength(200);
+        // Results are matched by name, and the recorder trims what the worker sends: " A " would collide with "A".
+        RuleFor(t => t.Name).Cascade(CascadeMode.Stop).NotEmpty().MaximumLength(200)
+            .Must(name => string.Equals(name, name.Trim(), StringComparison.Ordinal))
+            .WithMessage("name must not start or end with whitespace");
 
         RuleFor(t => t.ArgsJson).Cascade(CascadeMode.Stop).NotEmpty().MaximumLength(MaxJsonLength)
             .Must(json => JsonKind(json) == JsonValueKind.Array)
