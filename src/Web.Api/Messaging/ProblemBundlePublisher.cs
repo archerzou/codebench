@@ -14,7 +14,8 @@ namespace Web.Api.Messaging;
 /// ADR 0005) — the only way graders get tests, hidden ones included (and the reference, when a test needs it). A key is <b>never overwritten</b> (MQ-06): a
 /// published version's content is immutable (DM-08), so an existing key already holds this exact bundle. Creates the
 /// bucket if needed, so it also works in the one-shot <c>--seed</c> run, where <see cref="JetStreamSetup"/> doesn't.
-/// Callers: the seeder, <see cref="ProblemBundleBackfill"/> at start-up, and <c>PublishProblem</c> (Phase 3A).
+/// Callers: the seeder, <see cref="ProblemBundleBackfill"/> at start-up, and the admin slices <c>ValidateProblem</c> (a
+/// draft's content-addressed validation bundle) and <c>PublishProblem</c> (<see cref="PublishNewVersionAsync"/>), 3A.4.
 /// </summary>
 internal sealed class ProblemBundlePublisher(
     ApplicationDbContext db,
@@ -40,7 +41,46 @@ internal sealed class ProblemBundlePublisher(
             .OrderBy(t => t.Order)
             .ToListAsync(cancellationToken);
 
-        return await WriteIfAbsentAsync(Build(problem, tests), cancellationToken);
+        ProblemBundle bundle = Build(problem, tests);
+        return await WriteIfAbsentAsync(bundle, Buckets.ProblemBundleKey(bundle.Slug, bundle.Version), cancellationToken);
+    }
+
+    /// <summary>
+    /// <c>PublishProblem</c> (3A.4), inside its transaction, <b>before</b> the commit: writes the bundle of the version being
+    /// published, so a NATS failure aborts the publish instead of leaving a live version without a bundle. An existing key
+    /// is <b>replaced</b> here (the one MQ-06 exception): that version has never been committed as Published — a later
+    /// publish always takes the next number — so the key can only be left over from an attempt that rolled back, and no
+    /// submission can have used it.
+    /// </summary>
+    public async Task<string> PublishNewVersionAsync(Guid problemId, CancellationToken cancellationToken)
+    {
+        Problem problem = await db.Problems.AsNoTracking().SingleAsync(p => p.Id == problemId, cancellationToken);
+        if (problem.Status != ProblemStatus.Published)
+        {
+            throw new InvalidOperationException($"Problem '{problem.Slug}' is {problem.Status}; only a version being published gets a new bundle.");
+        }
+
+        List<TestCase> tests = await db.TestCases.AsNoTracking()
+            .Where(t => t.ProblemId == problemId)
+            .OrderBy(t => t.Order)
+            .ToListAsync(cancellationToken);
+
+        ProblemBundle bundle = Build(problem, tests);
+        string key = Buckets.ProblemBundleKey(bundle.Slug, bundle.Version);
+        INatsObjStore store = await objectStore.CreateObjectStoreAsync(JetStreamSetup.ProblemBundlesBucket(), cancellationToken);
+        await store.PutAsync(key, Serialize(bundle), cancellationToken);
+        logger.LogInformation("Problem bundle {BundleKey} written for publish ({TestCount} tests)", key, bundle.Tests.Count);
+        return key;
+    }
+
+    /// <summary>
+    /// A draft's bundle for a validation run (3A.4) under its content-addressed key (<see cref="Buckets.ValidationBundleKey"/>):
+    /// the same key always holds the same bytes, so an existing one is kept.
+    /// </summary>
+    public Task<PublishedBundle> PublishValidationBundleAsync(ProblemBundle bundle, string key, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(bundle);
+        return WriteIfAbsentAsync(bundle, key, cancellationToken);
     }
 
     /// <summary>
@@ -119,10 +159,9 @@ internal sealed class ProblemBundlePublisher(
     /// <summary>camelCase JSON, the same wire format as the outbox payloads.</summary>
     internal static byte[] Serialize(ProblemBundle bundle) => JsonSerializer.SerializeToUtf8Bytes(bundle, WireJson);
 
-    private async Task<PublishedBundle> WriteIfAbsentAsync(ProblemBundle bundle, CancellationToken cancellationToken)
+    private async Task<PublishedBundle> WriteIfAbsentAsync(ProblemBundle bundle, string key, CancellationToken cancellationToken)
     {
         INatsObjStore store = await objectStore.CreateObjectStoreAsync(JetStreamSetup.ProblemBundlesBucket(), cancellationToken);
-        string key = Buckets.ProblemBundleKey(bundle.Slug, bundle.Version);
 
         try
         {

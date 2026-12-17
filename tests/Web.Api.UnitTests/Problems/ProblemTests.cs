@@ -245,6 +245,54 @@ public sealed class ProblemTests
         copy.Title.ShouldBe("Edited again");
     }
 
+    [Fact]
+    public void PublishDraftCopy_Should_ReleaseTheCopysContentAsTheNextVersion_When_OriginalIsLive()
+    {
+        var original = Problem.CreateDraft(Content(), CreatedAt);
+        original.Publish(PublishedAt);
+        Problem copy = original.CreateDraftCopy(Content() with { Title = "Sum of Evens, v2", Limits = new ProblemLimits(5, 128) }, PublishedAt).Value;
+        original.ClearDomainEvents();
+
+        Result result = original.PublishDraftCopy(copy, PublishedAt.AddDays(1));
+
+        result.IsSuccess.ShouldBeTrue();
+        (original.Title, original.Limits, original.Version, original.PublishedAt, original.Status)
+            .ShouldBe(("Sum of Evens, v2", new ProblemLimits(5, 128), 2, (DateTime?)PublishedAt.AddDays(1), ProblemStatus.Published));
+        original.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProblemPublishedDomainEvent>().Version.ShouldBe(2);
+    }
+
+    [Fact]
+    public void PublishDraftCopy_Should_ReturnConflict_When_OriginalWasArchived()
+    {
+        var original = Problem.CreateDraft(Content(), CreatedAt);
+        original.Publish(PublishedAt);
+        Problem copy = original.CreateDraftCopy(Content(), PublishedAt).Value;
+        original.Archive();
+
+        original.PublishDraftCopy(copy, PublishedAt).Error.Code.ShouldBe("Problems.CannotPublishArchived");
+        original.Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public void PublishDraftCopy_Should_Throw_When_NotItsCopy()
+    {
+        var original = Problem.CreateDraft(Content(), CreatedAt);
+        original.Publish(PublishedAt);
+        var stranger = Problem.CreateDraft(Content("other"), CreatedAt);
+
+        Should.Throw<ArgumentException>(() => original.PublishDraftCopy(stranger, PublishedAt));
+    }
+
+    [Fact]
+    public void ToContent_Should_RoundTrip_When_AppliedToANewDraft()
+    {
+        ProblemContent content = Content() with { Limits = new ProblemLimits(7, 512), SortOrder = 3, PlanRulesJson = "[]" };
+
+        ProblemContent roundTrip = Problem.CreateDraft(content, CreatedAt).ToContent();
+
+        roundTrip.ShouldBeEquivalentTo(content);
+    }
+
     [Theory]
     [InlineData(ProblemStatus.Draft, true)]
     [InlineData(ProblemStatus.Published, false)]

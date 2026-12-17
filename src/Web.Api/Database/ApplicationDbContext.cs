@@ -21,6 +21,8 @@ public sealed class ApplicationDbContext(
 
     public DbSet<TestCase> TestCases { get; set; }
 
+    public DbSet<ProblemValidation> ProblemValidations { get; set; }
+
     public DbSet<Submission> Submissions { get; set; }
 
     public DbSet<SubmissionTestResult> SubmissionTestResults { get; set; }

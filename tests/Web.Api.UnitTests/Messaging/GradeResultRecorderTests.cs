@@ -226,4 +226,29 @@ public sealed class GradeResultRecorderTests : BaseHandlerTest
     {
         GradeResultRecorder.TryParseVerdict(value, out _).ShouldBe(valid);
     }
+
+    [Fact]
+    public async Task RecordAsync_Should_RecordAValidationRunOnce_When_TheIdIsAValidation()
+    {
+        // 3A.4: an admin's validation comes back on results.graded under the validation's id.
+        using ApplicationDbContext db = CreateDbContext();
+        Problem draft = await AddAsync(db, Content("draft-v"), ProblemStatus.Draft, Test("Example"), Test("Secret", hidden: true));
+        var validation = ProblemValidation.Start(draft.Id, new string('a', 64), Now);
+        db.ProblemValidations.Add(validation);
+        await db.SaveChangesAsync();
+        (GradeResultRecorder recorder, _) = Recorder(db);
+
+        GradeResultRecorder.Outcome first = await recorder.RecordAsync(
+            Result(validation.Id, "Accepted", Outcome("Example", micros: 40, bytes: 64), Outcome("Secret")), CancellationToken.None);
+        GradeResultRecorder.Outcome again = await recorder.RecordAsync(Result(validation.Id, "WrongAnswer"), CancellationToken.None);
+
+        first.ShouldBe(GradeResultRecorder.Outcome.Graded);
+        again.ShouldBe(GradeResultRecorder.Outcome.AlreadyFinal);   // MQ-03: a redelivery changes nothing
+        ProblemValidation stored = await db.ProblemValidations.AsNoTracking().SingleAsync();
+        (stored.Status, stored.Verdict).ShouldBe((ProblemValidationStatus.Passed, (Verdict?)Verdict.Accepted));
+        stored.ResultsJson.ShouldNotBeNull().ShouldContain("\"elapsedMicros\":40");
+        stored.ResultsJson.ShouldContain("\"name\":\"Secret\",\"hidden\":true");
+        (await db.Submissions.AnyAsync()).ShouldBeFalse();
+        (await db.SubmissionTestResults.AnyAsync()).ShouldBeFalse();
+    }
 }

@@ -1,8 +1,10 @@
+using System.Text.Json;
 using CodeBench.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
 using Web.Api.Common;
 using Web.Api.Database;
+using Web.Api.Features.Problems;
 using Web.Api.Features.Progress;
 using Web.Api.Features.Submissions;
 
@@ -27,6 +29,8 @@ internal sealed class GradeResultRecorder(
     IDateTimeProvider clock,
     ILogger<GradeResultRecorder> logger)
 {
+    private static readonly JsonSerializerOptions ResultsJson = new(JsonSerializerDefaults.Web);
+
     public enum Outcome
     {
         /// <summary>Verdict, test results and progress saved.</summary>
@@ -49,6 +53,13 @@ internal sealed class GradeResultRecorder(
         Submission? submission = await db.Submissions.SingleOrDefaultAsync(s => s.Id == result.SubmissionId, cancellationToken);
         if (submission is null)
         {
+            // An admin's validation run (3A.4) comes back on the same subject, under the validation's id.
+            ProblemValidation? validation = await db.ProblemValidations.SingleOrDefaultAsync(v => v.Id == result.SubmissionId, cancellationToken);
+            if (validation is not null)
+            {
+                return await RecordValidationAsync(validation, result, cancellationToken);
+            }
+
             logger.LogWarning("Grade result for unknown submission {SubmissionId} ignored", result.SubmissionId);
             return Outcome.UnknownSubmission;
         }
@@ -84,6 +95,52 @@ internal sealed class GradeResultRecorder(
 
         return Outcome.Graded;
     }
+
+    /// <summary>
+    /// A validation run's result (3A.4): Passed when the reference was Accepted, else Failed; per-test outcomes kept as
+    /// JSON for the admin editor (hidden flags from the API's own tests, unknown names treated as hidden). Idempotent.
+    /// </summary>
+    private async Task<Outcome> RecordValidationAsync(ProblemValidation validation, GradeCompleted result, CancellationToken cancellationToken)
+    {
+        if (validation.Status != ProblemValidationStatus.Pending)
+        {
+            return Outcome.AlreadyFinal;
+        }
+
+        DateTime now = clock.UtcNow;
+        if (!TryParseVerdict(result.Verdict, out Verdict verdict))
+        {
+            logger.LogError("Validation result for {ValidationId} has unknown verdict {Verdict}; marking it failed", validation.Id, result.Verdict);
+            validation.Fail(now);
+            await db.SaveChangesAsync(cancellationToken);
+            return Outcome.FailedUnknownVerdict;
+        }
+
+        Dictionary<string, bool> hiddenByName = await db.TestCases.AsNoTracking()
+            .Where(t => t.ProblemId == validation.ProblemId)
+            .ToDictionaryAsync(t => t.Name, t => t.IsHidden, StringComparer.Ordinal, cancellationToken);
+
+        List<ValidationTestOutcome> tests = [.. Outcomes(result.Tests)
+            .Where(t => !string.IsNullOrWhiteSpace(t.Name))
+            .Select(t => new ValidationTestOutcome(
+                t.Name.Trim(),
+                hiddenByName.GetValueOrDefault(t.Name.Trim(), true),   // unknown → hidden
+                t.Passed,
+                Math.Max(0, t.ElapsedMicros),
+                Math.Max(0, t.AllocatedBytes),
+                t.Message))];
+
+        validation.Complete(verdict, result.CompilerOutput, JsonSerializer.Serialize(tests, ResultsJson), now);
+        await db.SaveChangesAsync(cancellationToken);
+        logger.LogInformation("Validation {ValidationId} of problem {ProblemId}: {Verdict}", validation.Id, validation.ProblemId, verdict);
+        return Outcome.Graded;
+    }
+
+    /// <summary>The worker's list may be missing from a malformed message, whatever the contract's nullability says.</summary>
+    private static IEnumerable<TestOutcome> Outcomes(IReadOnlyList<TestOutcome>? tests) => tests ?? [];
+
+    /// <summary>One test of a validation run, stored as camelCase JSON (read by <c>GetProblemValidation</c>).</summary>
+    private sealed record ValidationTestOutcome(string Name, bool Hidden, bool Passed, long ElapsedMicros, long AllocatedBytes, string? Message);
 
     /// <summary>Exact member names only (the wire uses <c>Contracts.Verdicts</c>); numbers and unknown names fail.</summary>
     internal static bool TryParseVerdict(string? value, out Verdict verdict)

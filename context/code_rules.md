@@ -607,6 +607,13 @@ Never overwrite a key; the worker caches by key. Write only through `ProblemBund
 puts). The bundle carries the reference solution **only** when a test expects `{"$ref": "reference"}` — the
 sandbox must run it to compute those expectations (CLAUDE.md invariant: hidden tests and the reference travel only
 API → NATS → worker → sandbox stdin, never to a browser).
+**Admin additions (3A.4):** a draft's **validation bundle** lives under the content-addressed key
+`{slug}/validate-{fingerprint}` (`Buckets.ValidationBundleKey`; same bytes for the same key, so it is kept if present),
+named by `GradeRequested.BundleKey`; the worker accepts version 0 only with a key under that problem's own slug
+(`Buckets.IsBundleKeyOf`). `PublishProblem` writes `{slug}/v{n}` **before** its commit with
+`ProblemBundlePublisher.PublishNewVersionAsync`, which may **replace** an existing key: that number was never
+committed as Published (a rolled-back attempt), so no submission can have used it. Every other path keeps "never
+overwrite".
 
 ---
 

@@ -575,7 +575,9 @@ a Published problem's tests are changed through its draft copy, like its content
 validation passed (409 `Problems.NotValidated`), then `Version++`, writes `{slug}/v{n}`, Published,
 invalidates `problems:*`, audits. Publishing a **draft copy** (3A.2: `DraftOfProblemId`) applies its content and tests
 onto the original (same id and slug, `Version++`), then deletes the copy. Validation runs must not block
-`DeleteProblem` on a Draft (submissions FK is `Restrict`).
+`DeleteProblem` on a Draft (submissions FK is `Restrict`). Publish takes `ProblemLock` (as test edits, archive and copy
+creation do), requires at least one visible test, and only accepts a validation of exactly the current content **and
+tests** (test edits don't change the problem's `xmin`, 3A.3).
 
 ### 3A.5 Import / export
 `ImportProblemYaml` / `ExportProblemYaml` (same YAML shape as `problems/`).

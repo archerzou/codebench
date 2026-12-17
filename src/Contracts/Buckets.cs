@@ -11,4 +11,19 @@ public static class Buckets
 
     /// <summary><c>{slug}/v{version}</c>, e.g. <c>sum-of-evens/v3</c>.</summary>
     public static string ProblemBundleKey(string slug, int version) => $"{slug}/v{version}";
+
+    /// <summary>
+    /// <c>{slug}/validate-{fingerprint}</c>: a draft's bundle for an admin validation run (3A.4). Content-addressed (the
+    /// fingerprint is a hash of the draft's content, tests and the code under test), so it is immutable like a version key.
+    /// </summary>
+    public static string ValidationBundleKey(string slug, string fingerprint) => $"{slug}/validate-{fingerprint}";
+
+    /// <summary>A key the worker may load for <paramref name="slug"/>: one of that problem's own bundles, nothing else.</summary>
+    public static bool IsBundleKeyOf(string slug, string? key) =>
+        !string.IsNullOrEmpty(slug)
+        && key is not null
+        && key.StartsWith(slug + "/", StringComparison.Ordinal)
+        && key.Length > slug.Length + 1
+        && !key.Contains("..", StringComparison.Ordinal)
+        && key.IndexOf('/', slug.Length + 1) < 0;
 }

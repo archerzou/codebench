@@ -179,6 +179,57 @@ public sealed class Problem : Entity
         return copy;
     }
 
+    /// <summary>
+    /// Publishes a draft copy (DM-08, 3A.4) onto this, its Published original: the copy's content replaces this one's,
+    /// <see cref="Version"/> + 1, published now. Same id and slug, so learners' links, progress and earlier submissions
+    /// (which keep the version they ran against) stay attached. The caller moves the copy's tests over and deletes the copy.
+    /// </summary>
+    public Result PublishDraftCopy(Problem copy, DateTime publishedAt)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+        if (copy.DraftOfProblemId != Id || copy.Status != ProblemStatus.Draft)
+        {
+            throw new ArgumentException($"'{copy.Id}' is not a draft copy of '{Id}'.", nameof(copy));
+        }
+
+        if (Status != ProblemStatus.Published)
+        {
+            return Result.Failure(Status == ProblemStatus.Archived
+                ? ProblemErrors.CannotPublishArchived(Slug)
+                : ProblemErrors.NotEditable(Slug, Status));
+        }
+
+        Apply(copy.ToContent());
+        Version++;
+        PublishedAt = publishedAt;
+        Raise(new ProblemPublishedDomainEvent(Id, Slug, Version));
+
+        return Result.Success();
+    }
+
+    /// <summary>The editable content, as an author sends it (the inverse of <see cref="Apply"/>).</summary>
+    public ProblemContent ToContent() => new()
+    {
+        Slug = Slug,
+        Title = Title,
+        Track = Track,
+        Difficulty = Difficulty,
+        GraderKind = GraderKind,
+        IsFree = IsFree,
+        Signature = Signature,
+        StatementMarkdown = StatementMarkdown,
+        StarterCode = StarterCode,
+        ReferenceSolution = ReferenceSolution,
+        Limits = Limits with { },
+        Tags = [.. Tags],
+        SortOrder = SortOrder,
+        Schema = Schema,
+        SeedSql = SeedSql,
+        Model = Model,
+        PlanRulesJson = PlanRulesJson,
+        MetricsJson = MetricsJson
+    };
+
     /// <summary>Only Drafts are deleted (an unpublished problem, or a draft copy = discarding the edits); Published ones are archived.</summary>
     public Result EnsureDeletable() =>
         Status == ProblemStatus.Draft ? Result.Success() : Result.Failure(ProblemErrors.CannotDelete(Slug, Status));

@@ -64,12 +64,13 @@ Hidden tests: only `name`, `passed`, timings and a generic message — never arg
 | GET | `/admin/problems/{id}` (incl. hidden tests, reference; `ETag` header + body; `draftId` / `draftOfProblemId`) | – | `GetProblemForEdit` |
 | POST | `/admin/problems` (creates Draft) → 201 + `Location` + `ETag` · 409 `Problems.SlugTaken` | `problems:write` | `CreateProblem` |
 | PUT | `/admin/problems/{id}` with `If-Match: "<etag>"` (missing → 400) → 200 `{ id, eTag, draftOfProblemId }`. Draft: edited in place. **Published: the edit becomes its draft copy** (new `id`; learners keep the live version). 409 `Problems.VersionMismatch` (stale) · `DraftExists` · `NotEditable` (archived) · 400 `SlugLocked` (slug of an ever-published problem) | `problems:write` | `UpdateProblem` |
-| POST | `/admin/problems/{id}/validate` | `problems:write` | `ValidateProblem` |
-| POST | `/admin/problems/{id}/publish` | `problems:publish` | `PublishProblem` |
+| POST | `/admin/problems/{id}/validate` (Drafts with ≥ 1 test) → 202 `{ validationId, fingerprint }` + `Location: /admin/problems/{id}/validation`; runs the reference through the worker | `problems:write` | `ValidateProblem` |
+| GET | `/admin/problems/{id}/validation` → latest run `{ id, status (pending·passed·failed), verdict?, compilerOutput?, isCurrent, tests[] { name, hidden, passed, elapsedMicros, allocatedBytes, message?, timeBudgetMs?, allocBudgetBytes? } }` · 404 `Problems.NoValidation` | – | `GetProblemValidation` |
+| POST | `/admin/problems/{id}/publish` → 200 `{ id, slug, version }` (a draft copy publishes onto its original: same id/slug, version + 1). 409 `Problems.NotValidated` (never / running / failed / changed since) · `NoVisibleTest` · `AlreadyPublished` · `CannotPublishArchived` · `VersionMismatch` | `problems:publish` | `PublishProblem` |
 | POST | `/admin/problems/{id}/archive` → 204 (idempotent; also deletes its draft copy; clears `problems:*`) · Draft → 409 | `problems:publish` | `ArchiveProblem` |
 | DELETE | `/admin/problems/{id}` (Drafts only, incl. a draft copy = discard edits) → 204 · else 409 `Problems.CannotDelete` | `problems:delete` | `DeleteProblem` |
-| POST/PUT/DELETE | `/admin/problems/{id}/tests[/{testId}]` | `tests:write` | `CreateTestCase`, `UpdateTestCase`, `DeleteTestCase` |
-| PUT | `/admin/problems/{id}/tests/order` | `tests:write` | `ReorderTestCases` |
+| POST/PUT/DELETE | `/admin/problems/{id}/tests[/{testId}]` — **Drafts only** (a Published problem → 409 `Problems.NotEditable`; edit its draft copy). POST → 201 `{ id, order }` + `Location` (appended); PUT → 200 `{ id, order }`; DELETE → 204. Foreign / unknown test → 404 `TestCases.NotFound`; duplicate name → 409 `TestCases.NameTaken` | `tests:write` | `CreateTestCase`, `UpdateTestCase`, `DeleteTestCase` |
+| PUT | `/admin/problems/{id}/tests/order` with `{ testIds: [...] }` (every test exactly once) → 204 · else 400 `TestCases.OrderMismatch` | `tests:write` | `ReorderTestCases` |
 | POST / GET | `/admin/problems/import`, `/admin/problems/{id}/export` | `problems:write` | `ImportProblemYaml`, `ExportProblemYaml` |
 | GET / PUT | `/admin/users…` | `users:manage` | `ListUsers`, `ChangeUserRole`, `DisableUser` |
 | GET / POST | `/admin/submissions…` | `submissions:read-all` | `ListAllSubmissions`, `GetAnySubmission`, `RegradeSubmission` |
@@ -84,4 +85,6 @@ Conflicts: stale `If-Match` → 409; publish without a passing validation → 40
 | `JOBS` | `jobs.runs.created`, `jobs.submissions.created` | `graders` | Worker(s) |
 | `RESULTS` | `results.graded` | `api-results` | API |
 
-Object store `problem-bundles`: key `{slug}/v{version}`. Records: `src/Contracts` (`GradeRequested`, `GradeCompleted`, `TestOutcome`).
+Object store `problem-bundles`: key `{slug}/v{version}`, plus `{slug}/validate-{fingerprint}` for an admin's validation
+of a draft (3A.4; the job names it in the optional `GradeRequested.bundleKey`, version 0). Records: `src/Contracts`
+(`GradeRequested`, `GradeCompleted`, `TestOutcome`).

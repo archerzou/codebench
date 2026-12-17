@@ -64,6 +64,13 @@ public sealed class TestCase : Entity
         AllocBudgetBytes = AllocBudgetBytes
     };
 
+    /// <summary>Replaces the test's content; its position stays (<see cref="MoveTo"/>). Draft problems only (enforced by the admin slices).</summary>
+    public void Update(TestCaseContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        Apply(content);
+    }
+
     public void MoveTo(int order)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(order);
