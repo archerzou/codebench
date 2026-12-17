@@ -53,6 +53,29 @@ public static class ProblemErrors
         "Problems.DraftExists",
         $"The published problem '{slug}' already has a draft copy ('{draftId}'); edit that draft instead");
 
+    /// <summary>Publish on a problem that is live already: its edits are published through its draft copy.</summary>
+    public static Error AlreadyPublished(string slug) => Error.Conflict(
+        "Problems.AlreadyPublished",
+        $"The problem '{slug}' is already published; publish its draft copy to release edits");
+
+    public static Error NoTests(string slug) => Error.Conflict(
+        "Problems.NoTests",
+        $"The problem '{slug}' has no tests to validate");
+
+    /// <summary>The first visible test is the example learners see.</summary>
+    public static Error NoVisibleTest(string slug) => Error.Conflict(
+        "Problems.NoVisibleTest",
+        $"The problem '{slug}' needs at least one visible test (shown as the example) before it can be published");
+
+    public static Error NoValidation(Guid problemId) => Error.NotFound(
+        "Problems.NoValidation",
+        $"The problem '{problemId}' has not been validated yet");
+
+    /// <summary>Publish without a passing validation of the draft exactly as it is now (guide 09).</summary>
+    public static Error NotValidated(string slug, string reason) => Error.Conflict(
+        "Problems.NotValidated",
+        $"The problem '{slug}' can't be published: {reason}. Run Validate on the current draft first");
+
     public static Error CannotDelete(string slug, ProblemStatus status) => Error.Conflict(
         "Problems.CannotDelete",
         $"The problem '{slug}' is {status}; only drafts can be deleted (archive a published problem)");

@@ -134,7 +134,9 @@ internal sealed class SubmissionConsumer(
         SandboxRunResult result;
         try
         {
-            ProblemBundle bundle = await bundles.GetAsync(job.ProblemSlug, job.ProblemVersion, cancellationToken);
+            // A validation (3A.4) names its draft bundle; everything else grades the published version.
+            ProblemBundle bundle = await bundles.GetAsync(
+                job.BundleKey ?? Buckets.ProblemBundleKey(job.ProblemSlug, job.ProblemVersion), cancellationToken);
             result = await sandbox.RunAsync(job, bundle, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -228,10 +230,17 @@ internal sealed class SubmissionConsumer(
         try
         {
             GradeRequested? job = JsonSerializer.Deserialize<GradeRequested>(data, WireJson);
-            return job is { SubmissionId: var id, ProblemSlug: { Length: > 0 }, GraderKind: { Length: > 0 }, Code: not null }
-                   && id != Guid.Empty && job.ProblemVersion >= 1 && job.TimeoutSeconds > 0 && job.MemoryMb > 0
-                ? job
-                : null;
+            if (job is not { SubmissionId: var id, ProblemSlug: { Length: > 0 } slug, GraderKind: { Length: > 0 }, Code: not null }
+                || id == Guid.Empty || job.TimeoutSeconds <= 0 || job.MemoryMb <= 0)
+            {
+                return null;
+            }
+
+            // A published version is ≥ 1; a validation (3A.4, version 0) must name one of this problem's own bundles.
+            bool bundleOk = job.BundleKey is null
+                ? job.ProblemVersion >= 1
+                : job.ProblemVersion >= 0 && Buckets.IsBundleKeyOf(slug, job.BundleKey);
+            return bundleOk ? job : null;
         }
         catch (JsonException)
         {

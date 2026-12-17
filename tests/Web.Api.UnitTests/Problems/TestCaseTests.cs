@@ -76,6 +76,18 @@ public sealed class TestCaseTests
     }
 
     [Fact]
+    public void Update_Should_ReplaceContentAndKeepPosition_When_Valid()
+    {
+        var testCase = TestCase.Create(ProblemId, 4, Visible());
+
+        testCase.Update(Visible(expectedJson: null, expectedException: "ArgumentException") with { Name = "Throws", IsHidden = true });
+
+        (testCase.Name, testCase.IsHidden, testCase.ExpectedJson, testCase.ExpectedException, testCase.Order)
+            .ShouldBe(("Throws", true, (string?)null, (string?)"ArgumentException", 4));
+        Should.Throw<ArgumentException>(() => testCase.Update(Visible(expectedJson: null)));   // still exactly one expectation
+    }
+
+    [Fact]
     public void CopyTo_Should_KeepContentAndPosition_When_CopiedToADraft()
     {
         var original = TestCase.Create(ProblemId, 2, Visible(expectedJson: null, expectedException: "ArgumentException") with

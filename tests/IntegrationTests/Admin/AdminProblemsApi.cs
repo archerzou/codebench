@@ -1,9 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using CodeBench.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NATS.Client.ObjectStore;
 using Web.Api.Database;
+using Web.Api.Features.Admin;
 using Web.Api.Features.Problems;
+using Web.Api.Messaging;
 
 namespace IntegrationTests.Admin;
 
@@ -54,6 +59,41 @@ internal static class AdminProblemsApi
         db.TestCases.AddRange(tests.Select((t, i) => TestCase.Create(problem.Id, i, t)));
         await db.SaveChangesAsync();
         return problem;
+    }
+
+    /// <summary>Starts a validation run (3A.4) and returns its id (202 contract).</summary>
+    public static async Task<Guid> ValidateAsync(HttpClient client, Guid problemId)
+    {
+        using HttpResponseMessage response = await client.PostAsync($"admin/problems/{problemId}/validate", content: null);
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        response.Headers.Location!.OriginalString.ShouldBe($"/admin/problems/{problemId}/validation");
+        return (await response.Content.ReadFromJsonAsync<ValidateProblem.Response>(TestJson.Options))!.ValidationId;
+    }
+
+    /// <summary>
+    /// What the worker would send back for a validation run (the integration host runs no worker): through the real
+    /// <see cref="GradeResultRecorder"/>, as the <c>results.graded</c> consumer does.
+    /// </summary>
+    public static async Task CompleteValidationAsync(IServiceProvider services, Guid validationId, string verdict, params string[] testNames)
+    {
+        using IServiceScope scope = services.CreateScope();
+        GradeResultRecorder recorder = scope.ServiceProvider.GetRequiredService<GradeResultRecorder>();
+        TestOutcome[] outcomes = [.. testNames.Select(name => new TestOutcome(name, verdict == Verdicts.Accepted, 120, 0, null, null))];
+        await recorder.RecordAsync(new GradeCompleted(validationId, verdict, null, outcomes, DateTimeOffset.UtcNow), CancellationToken.None);
+    }
+
+    /// <summary>A bundle from the real object store, or null when the key doesn't exist.</summary>
+    public static async Task<ProblemBundle?> ReadBundleAsync(IServiceProvider services, string key)
+    {
+        INatsObjStore bucket = await services.GetRequiredService<INatsObjContext>().CreateObjectStoreAsync(JetStreamSetup.ProblemBundlesBucket());
+        try
+        {
+            return JsonSerializer.Deserialize<ProblemBundle>(await bucket.GetBytesAsync(key), JsonSerializerOptions.Web);
+        }
+        catch (NatsObjNotFoundException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The ETag the editor got when it loaded the problem.</summary>

@@ -102,6 +102,33 @@ public sealed class SubmissionConsumerTests
     }
 
     [Theory]
+    [InlineData("x/validate-0123abcd", true)]    // a validation run (3A.4): version 0 + one of the problem's own bundles
+    [InlineData("y/validate-0123abcd", false)]   // another problem's bundle
+    [InlineData("x/v1/../other", false)]
+    [InlineData("x/", false)]
+    public async Task HandleAsync_Should_AcceptVersionZeroOnlyWithItsOwnBundleKey_When_Validating(string bundleKey, bool accepted)
+    {
+        var validation = new GradeRequested(Guid.NewGuid(), "x", 0, "algorithms", true, "reference", 10, 256, bundleKey);
+        INatsJSMsg<byte[]> message = Message(JsonSerializer.SerializeToUtf8Bytes(validation, WireJson), delivered: 1);
+
+        using SubmissionConsumer consumer = Consumer();
+        await consumer.HandleAsync(message, CancellationToken.None);
+
+        // Accepted: the job goes on to load the bundle (which fails here → nak and retry); rejected: terminated at once.
+        if (accepted)
+        {
+#pragma warning disable CA2012 // NSubstitute verification: the ValueTask is checked, not consumed
+            _ = _objects.Received(1).GetObjectStoreAsync(Buckets.ProblemBundles, Arg.Any<CancellationToken>());
+#pragma warning restore CA2012
+            await message.DidNotReceiveWithAnyArgs().AckTerminateAsync();
+        }
+        else
+        {
+            await message.Received(1).AckTerminateAsync(Arg.Any<AckOpts?>(), Arg.Any<CancellationToken>());
+        }
+    }
+
+    [Theory]
     [InlineData("not json")]
     [InlineData("""{"submissionId":"00000000-0000-0000-0000-000000000000","problemSlug":"x","problemVersion":1,"graderKind":"algorithms","includeHidden":true,"code":"c","timeoutSeconds":10,"memoryMb":256}""")]
     [InlineData("""{"submissionId":"7d0f9f3a-0000-0000-0000-000000000001","problemSlug":"x","problemVersion":0,"graderKind":"algorithms","includeHidden":true,"code":"c","timeoutSeconds":10,"memoryMb":256}""")]

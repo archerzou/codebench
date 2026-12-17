@@ -21,9 +21,12 @@ internal sealed class BundleCache(INatsObjContext objectStore)
 
     internal int Count => _bundles.Count;
 
-    public async Task<ProblemBundle> GetAsync(string slug, int version, CancellationToken cancellationToken)
+    public Task<ProblemBundle> GetAsync(string slug, int version, CancellationToken cancellationToken) =>
+        GetAsync(Buckets.ProblemBundleKey(slug, version), cancellationToken);
+
+    /// <summary>Any immutable key: a version (<c>{slug}/v{n}</c>) or a content-addressed validation bundle (3A.4).</summary>
+    public async Task<ProblemBundle> GetAsync(string key, CancellationToken cancellationToken)
     {
-        string key = Buckets.ProblemBundleKey(slug, version);
         if (_bundles.Count >= MaxEntries && !_bundles.ContainsKey(key))
         {
             _bundles.Clear();
