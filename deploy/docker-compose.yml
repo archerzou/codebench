@@ -147,7 +147,7 @@ services:
 
   sandbox-daemon:
     profiles: [grading]
-    image: docker:27-dind
+    image: docker:28-dind
     privileged: true                    # required by Docker-in-Docker
     environment:
       DOCKER_TLS_CERTDIR: ""            # plain TCP on the internal exec network
