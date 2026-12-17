@@ -87,7 +87,7 @@ jobs:
           $COMPOSE ps -a > e2e/compose-ps.txt 2>&1 || true
           $COMPOSE logs --no-color --timestamps > e2e/compose-logs.txt 2>&1 || true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: e2e-report
