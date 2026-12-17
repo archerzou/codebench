@@ -1,6 +1,7 @@
 using CodeBench.Contracts;
 using CodeBench.Worker.Sandbox;
 using Docker.DotNet;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -20,8 +21,8 @@ internal static class SandboxEnvironment
 
     public static SandboxOptions Options() => new() { Images = new() { ["algorithms"] = Image } };
 
-    public static SandboxRunner Runner(IDockerClient docker) =>
-        new(docker, Microsoft.Extensions.Options.Options.Create(Options()), NullLogger<SandboxRunner>.Instance);
+    public static SandboxRunner Runner(IDockerClient docker, ILogger<SandboxRunner>? logger = null) =>
+        new(docker, Microsoft.Extensions.Options.Options.Create(Options()), logger ?? NullLogger<SandboxRunner>.Instance);
 
     /// <summary>Fails with instructions rather than a cryptic pull error when the image hasn't been built.</summary>
     public static async Task EnsureImageAsync(IDockerClient docker)

@@ -48,6 +48,8 @@ public static class DeleteProblem
                 return deletable;
             }
 
+            // The FK would cascade them anyway; removing them through the tracker gives each its audit row (PR #63 review).
+            db.TestCases.RemoveRange(await db.TestCases.Where(t => t.ProblemId == problem.Id).ToListAsync(cancellationToken));
             db.Problems.Remove(problem);
             try
             {

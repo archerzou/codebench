@@ -35,6 +35,28 @@ public sealed class RegradeSubmissionTests(IntegrationTestWebAppFactory factory)
     }
 
     [Fact]
+    public async Task RegradeSubmission_Should_Return409_When_TheLearnerAlreadyHasTwoInFlight()
+    {
+        // PR #63 review / DM-09: a regraded Submit counts against the learner's in-flight limit like any other.
+        User learner = await CreateUserAsync();
+        Problem problem = await WithDbAsync(db => AddAsync(db, ProblemStatus.Published, Content(UniqueSlug()), Test("Example")));
+        Submission original = await WithDbAsync(db => AddGradedSubmitAsync(db, learner.Id, problem.Id, Verdict.InternalError));
+        await WithDbAsync(async db =>
+        {
+            db.Submissions.AddRange(
+                Submission.Create(learner.Id, problem.Id, 1, SubmissionKind.Submit, "class A { }", DateTime.UtcNow),
+                Submission.Create(learner.Id, problem.Id, 1, SubmissionKind.Submit, "class B { }", DateTime.UtcNow));
+            return await db.SaveChangesAsync();
+        });
+        await SignInAsync(Role.Admin);
+
+        HttpResponseMessage response = await HttpClient.PostAsync($"admin/submissions/{original.Id}/regrade", content: null);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).ShouldContain("Submissions.TooManyInFlight");
+    }
+
+    [Fact]
     public async Task RegradeSubmission_Should_Return404_When_IdIsUnknown()
     {
         await SignInAsync(Role.Admin);

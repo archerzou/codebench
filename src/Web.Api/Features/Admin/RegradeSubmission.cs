@@ -1,5 +1,6 @@
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Web.Api.Authorization;
 using Web.Api.Common;
 using Web.Api.Common.Endpoints;
@@ -16,7 +17,9 @@ namespace Web.Api.Features.Admin;
 /// <c>InternalError</c> or a sandbox fix. A <b>new</b> submission (same user, kind and code) against the problem's
 /// <b>current</b> live version, enqueued through the outbox like any other (MQ-01); the original keeps its verdict —
 /// results are history and never change (DM-02). 202 with the new id to poll. The problem must still have a live bundle
-/// (Published, or Archived for its last version); a Draft never had one → 409.
+/// (Published, or Archived for its last version); a Draft never had one → 409. A Submit regrade counts against the
+/// learner's in-flight limit (<see cref="SubmissionLimits"/>, DM-09): with two already waiting → 409
+/// <c>Submissions.TooManyInFlight</c>.
 /// </summary>
 public static class RegradeSubmission
 {
@@ -55,6 +58,18 @@ public static class RegradeSubmission
                 return Result.Failure<Response>(SubmissionErrors.NotRegradable(original.Id));
             }
 
+            // A regraded Submit counts against the learner's in-flight limit like any other (DM-09, PR #63 review): count and
+            // insert under the same per-user lock as CreateSubmission. Runs aren't limited.
+            await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            if (original is { Kind: SubmissionKind.Submit, UserId: { } userId })
+            {
+                await db.Database.AcquireForTransactionAsync(SubmissionLimits.InFlightLockKey(userId), cancellationToken);
+                if (await SubmissionLimits.InFlightAsync(db, userId, cancellationToken) >= SubmissionLimits.MaxInFlight)
+                {
+                    return Result.Failure<Response>(SubmissionErrors.TooManyInFlight(SubmissionLimits.MaxInFlight));
+                }
+            }
+
             DateTime now = clock.UtcNow;
             var regrade = Submission.Create(original.UserId, original.ProblemId, problem.Version, original.Kind, original.Code, now);
             var target = new GradingJob.ProblemTarget(problem.Slug, problem.Version, problem.GraderKind, problem.TimeoutSeconds, problem.MemoryMb);
@@ -62,6 +77,7 @@ public static class RegradeSubmission
             db.Submissions.Add(regrade);
             db.OutboxMessages.Add(GradingJob.For(regrade, target, now));
             await db.SaveChangesAsync(cancellationToken);   // submission + outbox row together (MQ-01)
+            await transaction.CommitAsync(cancellationToken);
 
             logger.LogInformation("Submission {SubmissionId} regraded as {RegradeId} against {Slug} v{Version}",
                 original.Id, regrade.Id, problem.Slug, problem.Version);

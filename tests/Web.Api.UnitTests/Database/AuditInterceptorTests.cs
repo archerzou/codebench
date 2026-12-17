@@ -63,6 +63,24 @@ public sealed class AuditInterceptorTests
     }
 
     [Fact]
+    public async Task SaveChanges_Should_AuditALimitsOnlyEdit_When_OnlyTheOwnedLimitsChange()
+    {
+        // PR #63 review: EF replaces the owned Limits value; the change must still be a Problem row with both values.
+        using ApplicationDbContext db = CreateDbContext(ActorId);
+        Problem problem = await AddAsync(db, Content("limited"), ProblemStatus.Draft);
+        Json((await db.AuditLogs.SingleAsync()).AfterJson).GetProperty("Limits").GetProperty("timeoutSeconds").GetInt32().ShouldBe(10);
+
+        problem.Update(Content("limited") with { Limits = new ProblemLimits(5, 256) }).IsSuccess.ShouldBeTrue();
+        await db.SaveChangesAsync();
+        problem.Update(Content("limited") with { Limits = new ProblemLimits(5, 256) }).IsSuccess.ShouldBeTrue();   // same values again
+        await db.SaveChangesAsync();
+
+        AuditLog update = (await db.AuditLogs.Where(a => a.Action == AuditLog.Updated).ToListAsync()).ShouldHaveSingleItem();
+        Json(update.BeforeJson).GetProperty("Limits").GetProperty("timeoutSeconds").GetInt32().ShouldBe(10);
+        Json(update.AfterJson).GetProperty("Limits").GetProperty("timeoutSeconds").GetInt32().ShouldBe(5);
+    }
+
+    [Fact]
     public async Task SaveChanges_Should_AuditARoleChangeButNotOtherUserEdits_When_UsersChange()
     {
         using ApplicationDbContext db = CreateDbContext(actor: null);   // system work: no actor

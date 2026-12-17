@@ -38,10 +38,14 @@ internal sealed class ProblemDefinitionValidator : AbstractValidator<ProblemDefi
         RuleFor(d => d.Metrics).Must(BeArrayOrAbsent).WithMessage("metrics must be a list");
 
         RuleFor(d => d.Tests).NotEmpty().WithMessage("at least one test is required");
-        RuleFor(d => d.Tests).Must(t => t.Any(test => !test.Hidden)).When(d => d.Tests.Count > 0)
+        // A bare "- " under tests: deserializes to a null entry (nullable annotations don't reach list items): a content
+        // error, not a crash in the rules below (PR #63 review). Those rules skip null entries.
+        RuleFor(d => d.Tests).Must(t => t.All(test => test is not null))
+            .WithMessage("tests must not contain empty entries");
+        RuleFor(d => d.Tests).Must(t => t.Any(test => test is { Hidden: false })).When(d => d.Tests.Count > 0)
             .WithMessage("at least one visible test is required (shown as the example)");
         RuleFor(d => d.Tests)
-            .Must(t => t.Select(test => test.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == t.Count)
+            .Must(HaveUniqueNames)
             .WithMessage("test names must be unique (results are matched by name)");
         RuleForEach(d => d.Tests).SetValidator(new TestDefinitionValidator());
     }
@@ -51,6 +55,12 @@ internal sealed class ProblemDefinitionValidator : AbstractValidator<ProblemDefi
 
     private static bool BeArrayOrAbsent(JsonElement? value) => value is null || value.Value.ValueKind == JsonValueKind.Array;
 
+    private static bool HaveUniqueNames(IReadOnlyList<TestDefinition> tests)
+    {
+        List<string> names = [.. tests.Where(test => test is not null).Select(test => test.Name.Trim())];
+        return names.Distinct(StringComparer.OrdinalIgnoreCase).Count() == names.Count;
+    }
+
     private sealed class TestDefinitionValidator : AbstractValidator<TestDefinition>
     {
         public TestDefinitionValidator()
@@ -59,7 +69,7 @@ internal sealed class ProblemDefinitionValidator : AbstractValidator<ProblemDefi
             RuleFor(t => t.Args.ValueKind).Equal(JsonValueKind.Array).OverridePropertyName("args")
                 .WithMessage(t => $"test '{t.Name}': args must be a list (one item per parameter)");
             RuleFor(t => t)
-                .Must(t => t.Expected is not null != !string.IsNullOrWhiteSpace(t.ExpectedException))
+                .Must(t => t.HasExpected != !string.IsNullOrWhiteSpace(t.ExpectedException))   // an explicit null counts
                 .OverridePropertyName("expected")
                 .WithMessage(t => $"test '{t.Name}': needs exactly one of expected / expectedException");
             RuleFor(t => t.Compare).Must(c => c is null || ProblemEnums.TryParse<CompareMode>(c, out _))

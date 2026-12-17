@@ -33,7 +33,9 @@ public sealed class ProblemDefinitionWriterTests
         new() { Name = "Example", ArgsJson = """["hi \"there\": ok", [1, -2, 3.5, 1e3]]""", ExpectedJson = "\"hi\"" },
         new() { Name = "yes", IsHidden = true, ArgsJson = """[null, [true, false], {"$gen":"randomInts","count":200000,"seed":42}]""",
             ExpectedJson = """{"$ref":"reference"}""", Compare = CompareMode.UnorderedNested, TimeBudgetMs = 30, AllocBudgetBytes = 0 },
-        new() { Name = "Throws", ArgsJson = "[\"\", []]", ExpectedException = "ArgumentException", Compare = CompareMode.Approx }
+        new() { Name = "Throws", ArgsJson = "[\"\", []]", ExpectedException = "ArgumentException", Compare = CompareMode.Approx },
+        // PR #63 review: CR LF inside a JSON string survives (only block scalars are normalised), and so does "expect null".
+        new() { Name = "Returns null", ArgsJson = "[\"a\\r\\nb\", {\"k\\r\\n\":\"v\"}]", ExpectedJson = "null" }
     ];
 
     private static (ProblemContent Content, List<TestCaseContent> Tests) RoundTrip(ProblemContent content, IReadOnlyList<TestCaseContent> tests)

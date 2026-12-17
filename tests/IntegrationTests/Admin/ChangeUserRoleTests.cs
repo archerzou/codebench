@@ -41,6 +41,19 @@ public sealed class ChangeUserRoleTests(IntegrationTestWebAppFactory factory) : 
     }
 
     [Fact]
+    public async Task ChangeUserRole_Should_Return400AndKeepTheRole_When_RoleIsMissing()
+    {
+        // PR #63 review: "{}" must not bind to the default (learner) and demote someone.
+        User target = await CreateUserAsync(role: Role.Author);
+        await SignInAsync(Role.Admin);
+
+        HttpResponseMessage response = await HttpClient.PutAsJsonAsync($"admin/users/{target.Id}/role", new { }, TestJson.Options);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await WithDbAsync(db => db.Users.AsNoTracking().SingleAsync(u => u.Id == target.Id))).Role.ShouldBe(Role.Author);
+    }
+
+    [Fact]
     public async Task ChangeUserRole_Should_Return404_When_UserIsUnknown()
     {
         await SignInAsync(Role.Admin);

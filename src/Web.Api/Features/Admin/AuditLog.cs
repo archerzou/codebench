@@ -7,6 +7,11 @@ namespace Web.Api.Features.Admin;
 /// written by <c>AuditInterceptor</c> in the <b>same</b> <c>SaveChangesAsync</c> as the change, so a change without its row
 /// (or the other way round) can't be committed. Before/after hold only the changed properties (all of them for a create
 /// or delete). Admin-only data: it can contain reference solutions and hidden tests.
+/// <para>
+/// No <c>Created</c> domain event (a deliberate exception to the entity-factory convention, PR #63 review): the rows are
+/// created by the interceptor <b>during</b> the save, after <c>ApplicationDbContext</c> has already collected that save's
+/// events, so an event raised here would never be dispatched — and the audit row is itself the record of the change.
+/// </para>
 /// </summary>
 public sealed class AuditLog : Entity
 {

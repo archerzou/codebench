@@ -54,6 +54,8 @@ public static class ArchiveProblem
             Problem? draftCopy = await db.Problems.SingleOrDefaultAsync(c => c.DraftOfProblemId == problem.Id, cancellationToken);
             if (draftCopy is not null)
             {
+                // Its tests through the tracker too, so each deletion is audited (the FK would cascade them silently).
+                db.TestCases.RemoveRange(await db.TestCases.Where(t => t.ProblemId == draftCopy.Id).ToListAsync(cancellationToken));
                 db.Problems.Remove(draftCopy);
             }
 

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CodeBench.Contracts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -28,6 +29,8 @@ public static class GetAdminStats
 
     /// <summary>A problem needs this many graded Submits in the window to be ranked as "hardest".</summary>
     public const int MinSubmitsForRanking = 5;
+
+    private static readonly JsonSerializerOptions LatencyJson = new(JsonSerializerDefaults.Web);
 
     public sealed record Query(int Days = DefaultDays) : IQuery<Response>;
 
@@ -108,24 +111,37 @@ public static class GetAdminStats
                 [.. Enumerable.Range(0, days).Select(i => since.AddDays(i))
                     .Select(day => new DayCount(DateOnly.FromDateTime(day), perDay.GetValueOrDefault(day)))],
                 verdicts,
-                new Latency(await LatencyPercentileAsync(0.5, since, cancellationToken), await LatencyPercentileAsync(0.95, since, cancellationToken)));
+                await LatencyAsync(since, cancellationToken));
 
             return new Response(users, problems, submissions, await HardestAsync(since, cancellationToken), new QueueStats(await PendingJobsAsync(cancellationToken)));
         }
 
-        /// <summary>Created → graded, in milliseconds, over the window's graded submissions (null when there are none).</summary>
-        private Task<double?> LatencyPercentileAsync(double fraction, DateTime since, CancellationToken cancellationToken) =>
-            db.Database.SqlQuery<double?>($"""
-                SELECT percentile_cont({fraction}) WITHIN GROUP (ORDER BY extract(epoch FROM graded_at - created_at) * 1000) AS "Value"
-                FROM submissions
-                WHERE status = 'Graded' AND graded_at IS NOT NULL AND created_at >= {since}
+        /// <summary>
+        /// Created → graded, in milliseconds, over the window's graded submissions: p50 and p95 from <b>one</b> statement, so
+        /// both describe the same rows (PR #63 review); both null when there are none. JSON text is the one scalar that
+        /// carries the pair through <c>SqlQuery</c>.
+        /// </summary>
+        private async Task<Latency> LatencyAsync(DateTime since, CancellationToken cancellationToken)
+        {
+            string json = await db.Database.SqlQuery<string>($"""
+                SELECT json_build_object(
+                    'p50', percentile_cont(0.5) WITHIN GROUP (ORDER BY ms),
+                    'p95', percentile_cont(0.95) WITHIN GROUP (ORDER BY ms))::text AS "Value"
+                FROM (SELECT extract(epoch FROM graded_at - created_at) * 1000 AS ms
+                      FROM submissions
+                      WHERE status = 'Graded' AND graded_at IS NOT NULL AND created_at >= {since}) AS graded
                 """).SingleAsync(cancellationToken);
+
+            return JsonSerializer.Deserialize<Latency>(json, LatencyJson) ?? new Latency(null, null);
+        }
 
         /// <summary>The five lowest acceptance rates among problems with enough graded Submits in the window.</summary>
         private async Task<List<HardProblem>> HardestAsync(DateTime since, CancellationToken cancellationToken)
         {
             var ranked = await db.Submissions
-                .Where(s => s.Kind == SubmissionKind.Submit && s.Status == SubmissionStatus.Graded && s.CreatedAt >= since)
+                // InternalError is the platform's failure, not the learner's attempt (as in UserProblemProgress): not counted.
+                .Where(s => s.Kind == SubmissionKind.Submit && s.Status == SubmissionStatus.Graded && s.CreatedAt >= since
+                            && s.Verdict != Verdict.InternalError)
                 .GroupBy(s => s.ProblemId)
                 .Select(g => new { ProblemId = g.Key, Total = g.Count(), Accepted = g.Count(s => s.Verdict == Verdict.Accepted) })
                 .Where(g => g.Total >= MinSubmitsForRanking)

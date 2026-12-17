@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -20,7 +21,8 @@ namespace Web.Api.Features.Admin;
 /// </summary>
 public static class ChangeUserRole
 {
-    public sealed record Request(Role Role);
+    /// <summary><c>role</c> is required: an empty body must not bind to the default (<c>learner</c>) and demote someone.</summary>
+    public sealed record Request([property: JsonRequired] Role Role);
 
     public sealed record Command(Guid UserId, Role Role) : ICommand;
 
@@ -55,7 +57,7 @@ public static class ChangeUserRole
 
             user.ChangeRole(command.Role);
             await db.SaveChangesAsync(cancellationToken);
-            await cache.RemoveAsync(PermissionCacheKeys.ForUser(user.ExternalId), cancellationToken);
+            await PermissionCacheKeys.InvalidateAsync(cache, user.ExternalId, cancellationToken);
 
             return Result.Success();
         }

@@ -88,7 +88,7 @@ public static class HandleClerkWebhook
             await db.SaveChangesAsync(cancellationToken);
 
             await cache.RemoveAsync(UserCacheKeys.ByExternalId(externalId), cancellationToken);
-            await cache.RemoveAsync(PermissionCacheKeys.ForUser(externalId), cancellationToken);
+            await PermissionCacheKeys.InvalidateAsync(cache, externalId, cancellationToken);
 
             return Result.Success();
         }

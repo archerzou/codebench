@@ -54,8 +54,8 @@ internal static class RunnerHost
         }
         catch (OutOfMemoryException)
         {
-            // The GC's heap hard limit (75 % of the container's memory limit) can fire before the cgroup OOM killer does —
-            // which one wins depends on the host. Either way the learner's program used up its memory budget; the user's
+            // The GC's heap hard limit (60 % of the container's memory limit, set by the worker) fires before the cgroup OOM
+            // killer, so a memory hog normally ends here. The learner's program used up its memory budget; the user's
             // frames are gone by now, so their allocations are collectable and the block below can still be written.
             diagnostics.WriteLine("Out of memory (managed heap limit reached)");
             result = MemoryExceeded();

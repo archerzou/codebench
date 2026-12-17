@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -20,7 +21,8 @@ namespace Web.Api.Features.Admin;
 /// </summary>
 public static class DisableUser
 {
-    public sealed record Request(bool Disabled);
+    /// <summary><c>disabled</c> is required: an empty body must not bind to <c>false</c> and re-enable someone.</summary>
+    public sealed record Request([property: JsonRequired] bool Disabled);
 
     public sealed record Command(Guid UserId, bool Disabled) : ICommand;
 
@@ -61,7 +63,7 @@ public static class DisableUser
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            await cache.RemoveAsync(PermissionCacheKeys.ForUser(user.ExternalId), cancellationToken);
+            await PermissionCacheKeys.InvalidateAsync(cache, user.ExternalId, cancellationToken);
 
             return Result.Success();
         }

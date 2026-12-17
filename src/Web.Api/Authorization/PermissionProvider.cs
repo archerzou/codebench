@@ -7,7 +7,8 @@ namespace Web.Api.Authorization;
 
 /// <summary>
 /// A user's permissions, from our database only (SC-03): <c>users.role</c> joined with
-/// <c>role_permissions</c>, cached 5 minutes under <c>permissions:{externalId}</c>. A disabled user has none.
+/// <c>role_permissions</c>, cached 5 minutes under <c>permissions:{externalId}#{generation}</c>
+/// (<see cref="PermissionCacheKeys.ForUser"/>: a role change can't be undone by a lookup already in flight). A disabled user has none.
 /// An unknown user has none and is <b>not</b> cached, so a just-provisioned account works immediately.
 /// </summary>
 internal sealed class PermissionProvider(ApplicationDbContext db, HybridCache cache)
@@ -18,7 +19,14 @@ internal sealed class PermissionProvider(ApplicationDbContext db, HybridCache ca
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(externalId);
 
-        string key = PermissionCacheKeys.ForUser(externalId);
+        // The user's current generation first (tagged, so RoleSeeder's clear-all drops it too), then the permissions for it.
+        string generation = await cache.GetOrCreateAsync(
+            PermissionCacheKeys.GenerationKey(externalId),
+            static _ => ValueTask.FromResult(Guid.NewGuid().ToString("N")),
+            PermissionCacheKeys.GenerationEntryOptions,
+            PermissionCacheKeys.Tags,
+            cancellationToken);
+        string key = PermissionCacheKeys.ForUser(externalId, generation);
 
         // null = no such user (never cached); [] = disabled or role without permissions (cached).
         string[]? permissions = await cache.GetOrCreateUnlessNullAsync(

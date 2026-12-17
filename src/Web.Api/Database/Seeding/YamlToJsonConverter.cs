@@ -55,9 +55,15 @@ internal static partial class YamlToJsonConverter
 
     private static JsonNode? ToValue(YamlScalarNode scalar)
     {
-        // YAML content line breaks are LF; YamlDotNet keeps CRLF from Windows-edited files, which would make
-        // starter/reference code differ by the machine that ran the seed.
-        string value = (scalar.Value ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+        // YAML content line breaks are LF; YamlDotNet keeps CRLF from Windows-edited files in block scalars (| and >), which
+        // would make starter/reference code differ by the machine that ran the seed. Only block scalars carry raw line
+        // breaks: a quoted scalar folds them, so a CR LF there was written as an escape ("a\r\nb" in a JSON string) and
+        // must survive exactly (PR #63 review).
+        string value = scalar.Value ?? string.Empty;
+        if (scalar.Style is ScalarStyle.Literal or ScalarStyle.Folded)
+        {
+            value = value.Replace("\r\n", "\n", StringComparison.Ordinal);
+        }
 
         if (scalar.Style != ScalarStyle.Plain)
         {

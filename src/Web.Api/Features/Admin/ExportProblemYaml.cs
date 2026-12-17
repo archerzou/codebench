@@ -1,5 +1,7 @@
+using System.Data;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Web.Api.Common;
 using Web.Api.Common.Endpoints;
 using Web.Api.Common.Extensions;
@@ -26,6 +28,12 @@ public static class ExportProblemYaml
     {
         public async Task<Result<Response>> Handle(Query query, CancellationToken cancellationToken)
         {
+            // One snapshot for both reads (PR #63 review): a publish commits content and tests together, and an export must
+            // not pair v1's content with v2's tests (re-importing it would store that mix). Read-only: disposed, never committed.
+            await using IDbContextTransaction? snapshot = db.Database.IsRelational()
+                ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+                : null;
+
             // The writer needs every content field and test, so this loads the rows (no-tracking) instead of a projection.
             Problem? problem = await db.Problems.AsNoTracking().SingleOrDefaultAsync(p => p.Id == query.Id, cancellationToken);
             if (problem is null)

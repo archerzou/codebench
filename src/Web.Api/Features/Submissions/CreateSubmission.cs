@@ -22,11 +22,11 @@ namespace Web.Api.Features.Submissions;
 /// </summary>
 public static class CreateSubmission
 {
-    /// <summary>Pending or Running Submits allowed per user.</summary>
-    public const int MaxInFlight = 2;
+    /// <summary>Pending or Running Submits allowed per user (<see cref="SubmissionLimits"/>, shared with admin regrades).</summary>
+    public const int MaxInFlight = SubmissionLimits.MaxInFlight;
 
     /// <summary>The advisory-lock key that serialises one user's in-flight check + insert.</summary>
-    public static string InFlightLockKey(Guid userId) => $"submissions:in-flight:{userId}";
+    public static string InFlightLockKey(Guid userId) => SubmissionLimits.InFlightLockKey(userId);
 
     public sealed record Request(Guid ProblemId, string Code);
 
@@ -78,11 +78,7 @@ public static class CreateSubmission
             await using IDbContextTransaction transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             await db.Database.AcquireForTransactionAsync(InFlightLockKey(userId), cancellationToken);
 
-            int inFlight = await db.Submissions.CountAsync(
-                s => s.UserId == userId &&
-                     s.Kind == SubmissionKind.Submit &&
-                     (s.Status == SubmissionStatus.Pending || s.Status == SubmissionStatus.Running),
-                cancellationToken);
+            int inFlight = await SubmissionLimits.InFlightAsync(db, userId, cancellationToken);
             if (inFlight >= MaxInFlight)
             {
                 return Result.Failure<Guid>(SubmissionErrors.TooManyInFlight(MaxInFlight));

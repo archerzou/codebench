@@ -1,5 +1,7 @@
+using System.Data;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Web.Api.Authorization;
 using Web.Api.Common;
 using Web.Api.Common.Endpoints;
@@ -71,6 +73,12 @@ public static class GetAnySubmission
     {
         public async Task<Result<Response>> Handle(Query query, CancellationToken cancellationToken)
         {
+            // One snapshot (PR #63 review): the recorder commits the verdict and the results together; separate reads could
+            // pair "Pending" with results recorded in between. Read-only: disposed, never committed.
+            await using IDbContextTransaction? snapshot = db.Database.IsRelational()
+                ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken)
+                : null;
+
             Response? submission = await db.Submissions.AsNoTracking()
                 .Where(s => s.Id == query.SubmissionId)
                 .Select(s => new Response
