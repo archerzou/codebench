@@ -26,11 +26,11 @@ public static class PermissionCacheKeys
     };
 
     /// <summary>
-    /// <c>permissions:{externalId}#{generation}</c> — one user's permissions, valid for one generation of that user (PR #63 review).
+    /// <c>permissions:{externalId}:{generation}</c> — one user's permissions, valid for one generation of that user (PR #63 review).
     /// Read the generation (<see cref="GenerationKey"/>) <b>before</b> the database, so a lookup that started before a role
     /// change or a disable can only write its stale result under the old generation's key, which nobody reads any more.
     /// </summary>
-    public static string ForUser(string externalId, string generation) => $"permissions:{externalId}#{generation}";
+    public static string ForUser(string externalId, string generation) => $"permissions:{externalId}:{generation}";
 
     /// <summary><c>generation:permissions:{externalId}</c> — outside the <c>permissions:</c> key space (a Clerk id can't collide).</summary>
     public static string GenerationKey(string externalId) => $"generation:permissions:{externalId}";

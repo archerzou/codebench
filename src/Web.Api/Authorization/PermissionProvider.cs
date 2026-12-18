@@ -7,7 +7,7 @@ namespace Web.Api.Authorization;
 
 /// <summary>
 /// A user's permissions, from our database only (SC-03): <c>users.role</c> joined with
-/// <c>role_permissions</c>, cached 5 minutes under <c>permissions:{externalId}#{generation}</c>
+/// <c>role_permissions</c>, cached 5 minutes under <c>permissions:{externalId}:{generation}</c>
 /// (<see cref="PermissionCacheKeys.ForUser"/>: a role change can't be undone by a lookup already in flight). A disabled user has none.
 /// An unknown user has none and is <b>not</b> cached, so a just-provisioned account works immediately.
 /// </summary>
