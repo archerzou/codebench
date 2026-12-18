@@ -28,6 +28,17 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
     private const int MaxStderrBytes = 16 * 1024;
     private const long SigKillExitCode = 137;   // 128 + SIGKILL
 
+    /// <summary>
+    /// The runner's managed heap may use this share of the container's memory limit (the .NET default is 75 %). A memory
+    /// hog then hits the heap limit — a catchable <c>OutOfMemoryException</c> the runner reports as <c>BudgetExceeded</c> in
+    /// its own result — well before the cgroup limit, whose kernel OOM kill the daemon doesn't always flag (seen on loaded
+    /// CI runners: no result, no <c>OOMKilled</c> → <c>InternalError</c>). The rest is headroom for the runtime and Roslyn.
+    /// </summary>
+    internal const int ManagedHeapLimitPercent = 60;
+
+    /// <summary>The runtime reads GC settings from the environment as hex: 60 % → <c>0x3C</c>.</summary>
+    internal const string ManagedHeapLimitEnv = "DOTNET_GCHeapHardLimitPercent=0x3C";
+
     /// <summary>Kill and remove are bounded too, so cleanup itself can't hang a grading slot (the janitor catches leftovers).</summary>
     internal static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(30);
 
@@ -82,6 +93,7 @@ internal sealed class SandboxRunner(IDockerClient docker, IOptions<SandboxOption
             Tty = false,
             NetworkDisabled = true,
             Labels = new Dictionary<string, string> { [SubmissionLabel] = job.SubmissionId.ToString() },
+            Env = [ManagedHeapLimitEnv],
             HostConfig = new HostConfig
             {
                 NetworkMode = "none",

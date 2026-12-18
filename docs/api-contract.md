@@ -71,10 +71,13 @@ Hidden tests: only `name`, `passed`, timings and a generic message — never arg
 | DELETE | `/admin/problems/{id}` (Drafts only, incl. a draft copy = discard edits) → 204 · else 409 `Problems.CannotDelete` | `problems:delete` | `DeleteProblem` |
 | POST/PUT/DELETE | `/admin/problems/{id}/tests[/{testId}]` — **Drafts only** (a Published problem → 409 `Problems.NotEditable`; edit its draft copy). POST → 201 `{ id, order }` + `Location` (appended); PUT → 200 `{ id, order }`; DELETE → 204. Foreign / unknown test → 404 `TestCases.NotFound`; duplicate name → 409 `TestCases.NameTaken` | `tests:write` | `CreateTestCase`, `UpdateTestCase`, `DeleteTestCase` |
 | PUT | `/admin/problems/{id}/tests/order` with `{ testIds: [...] }` (every test exactly once) → 204 · else 400 `TestCases.OrderMismatch` | `tests:write` | `ReorderTestCases` |
-| POST / GET | `/admin/problems/import`, `/admin/problems/{id}/export` | `problems:write` | `ImportProblemYaml`, `ExportProblemYaml` |
-| GET / PUT | `/admin/users…` | `users:manage` | `ListUsers`, `ChangeUserRole`, `DisableUser` |
-| GET / POST | `/admin/submissions…` | `submissions:read-all` | `ListAllSubmissions`, `GetAnySubmission`, `RegradeSubmission` |
-| GET | `/admin/audit?entity=&actor=` | `stats:read` | `ListAuditLog` |
+| POST | `/admin/problems/import` — raw `problem.yaml` body (the seed format, ≤ 512 KB) → 201 `{ id, slug, eTag, testCount }` + `Location`, a **Draft**; 400 `Problems.InvalidYaml` (unreadable or a content rule broken) · 409 `Problems.SlugTaken` | `problems:write` | `ImportProblemYaml` |
+| GET | `/admin/problems/{id}/export` → `application/yaml` download `{slug}.problem.yaml` (incl. reference and hidden tests; problem and tests from one snapshot). Re-imports to the same content **when it is a complete problem**: import (like a seed file) needs at least one test and one visible test, which a draft in progress may not have yet | – | `ExportProblemYaml` |
+| GET | `/admin/users?q=&role=&page=&pageSize=` → `PagedList` (email, role, plan, disabled, demo, joined, solved count, last active) | `users:manage` | `ListUsers` |
+| PUT | `/admin/users/{id}/role` `{ role }` and `/admin/users/{id}/disabled` `{ disabled }` → 204 (takes effect on the user's next request); own account → 409 `Users.CannotChangeOwnAccount` | `users:manage` | `ChangeUserRole`, `DisableUser` |
+| GET | `/admin/submissions?userId=&problemId=&verdict=&kind=&from=&to=&page=` → `PagedList` (with email + slug) · `/admin/submissions/{id}` → code + every result incl. hidden details | `submissions:read-all` | `ListAllSubmissions`, `GetAnySubmission` |
+| POST | `/admin/submissions/{id}/regrade` → 202 `{ id }` (a new submission of the same code against the current live version) | `submissions:read-all` | `RegradeSubmission` |
+| GET | `/admin/audit?entity=&entityId=&actor=&page=` → `PagedList` (action, entity, actor + email, before/after JSON) | `stats:read` | `ListAuditLog` |
 
 Conflicts: stale `If-Match` → 409; publish without a passing validation → 409.
 

@@ -87,7 +87,8 @@ public sealed class HandleClerkWebhookHandlerTests : BaseHandlerTest
         await db.SaveChangesAsync();
         HybridCache cache = CreateCache();
         await cache.SetAsync(UserCacheKeys.ByExternalId("user_1"), (Guid?)Guid.NewGuid());
-        await cache.SetAsync(PermissionCacheKeys.ForUser("user_1"), new[] { Permissions.AdminAccess });
+        await cache.SetAsync(PermissionCacheKeys.GenerationKey("user_1"), "g1");
+        await cache.SetAsync(PermissionCacheKeys.ForUser("user_1", "g1"), new[] { Permissions.AdminAccess });
 
         Result result = await CreateHandler(db, cache).Handle(new Command(UserDeleted, "user_1", null, false), CancellationToken.None);
 
@@ -95,7 +96,8 @@ public sealed class HandleClerkWebhookHandlerTests : BaseHandlerTest
         User user = await db.Users.SingleAsync(u => u.ExternalId == "user_1");
         user.DeletedAt.ShouldBe(Now);
         user.IsDisabled.ShouldBeTrue();
-        (await cache.GetOrCreateAsync(PermissionCacheKeys.ForUser("user_1"), _ => ValueTask.FromResult<string[]?>(null))).ShouldBeNull();
+        // The user's permission generation is gone: the next lookup reads the database (now disabled → none).
+        (await cache.GetOrCreateAsync(PermissionCacheKeys.GenerationKey("user_1"), _ => ValueTask.FromResult<string?>(null))).ShouldBeNull();
     }
 
     [Fact]

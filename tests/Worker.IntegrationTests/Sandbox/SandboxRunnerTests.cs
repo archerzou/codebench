@@ -17,6 +17,9 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
 
     private readonly IDockerClient _docker = SandboxEnvironment.Docker();
 
+    /// <summary>What the worker logged during the run (exit code, stderr, rejection reason): printed by failing asserts.</summary>
+    private readonly CapturingLogger<SandboxRunner> _log = new();
+
     public Task InitializeAsync() => SandboxEnvironment.EnsureImageAsync(_docker);
 
     public Task DisposeAsync()
@@ -28,7 +31,7 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
     private async Task<(SandboxRunResult Result, TimeSpan Took)> RunAsync(GradeRequested job)
     {
         var clock = Stopwatch.StartNew();
-        SandboxRunResult result = await SandboxEnvironment.Runner(_docker).RunAsync(job, SandboxEnvironment.SumOfEvens(), CancellationToken.None);
+        SandboxRunResult result = await SandboxEnvironment.Runner(_docker, _log).RunAsync(job, SandboxEnvironment.SumOfEvens(), CancellationToken.None);
         return (result, clock.Elapsed);
     }
 
@@ -81,10 +84,10 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
     [Fact]
     public async Task RunAsync_Should_ReportBudgetExceeded_When_TheMemoryLimitKillsTheProcess()
     {
-        // Keeps every block reachable, so the GC can't help. Which limit ends it depends on the host: the cgroup OOM killer
-        // (worker reads State.OOMKilled) or the GC heap hard limit (runner reports it) — both must be BudgetExceeded.
-        // CI (GitHub runner) hit the second; Docker Desktop the first. On a loaded runner the daemon can set OOMKilled
-        // after the exit: SandboxRunner.OomKillConfirmedAsync re-inspects a SIGKILLed sandbox briefly (unit-tested).
+        // Keeps every block reachable, so the GC can't help. The worker caps the managed heap at 60 % of the limit
+        // (SandboxRunner.ManagedHeapLimitEnv), so this normally ends in the runner's OutOfMemoryException handler, well
+        // before the cgroup OOM killer — whose kill the daemon doesn't always flag on a loaded CI runner (that path gave
+        // InternalError; OomKillConfirmedAsync still covers a late flag). On failure the worker's log says what happened.
         const string Hog = """
             public class Solution
             {
@@ -99,8 +102,8 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
 
         (SandboxRunResult result, _) = await RunAsync(job);
 
-        result.Verdict.ShouldBe(Verdicts.BudgetExceeded);
-        result.CompilerOutput.ShouldNotBeNull().ShouldContain("memory limit");
+        result.Verdict.ShouldBe(Verdicts.BudgetExceeded, _log.Text);
+        result.CompilerOutput.ShouldNotBeNull(_log.Text).ShouldContain("memory limit");
         await ShouldBeRemovedAsync(job);
     }
 
@@ -121,7 +124,7 @@ public sealed class SandboxRunnerTests : IAsyncLifetime
 
         (SandboxRunResult result, _) = await RunAsync(job);
 
-        result.Verdict.ShouldBe(Verdicts.BudgetExceeded);
+        result.Verdict.ShouldBe(Verdicts.BudgetExceeded, _log.Text);
         result.CompilerOutput.ShouldNotBeNull().ShouldContain("memory limit");
         await ShouldBeRemovedAsync(job);
     }

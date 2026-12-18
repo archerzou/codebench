@@ -50,6 +50,14 @@ public sealed class SandboxRunnerTests
     }
 
     [Fact]
+    public void CreateParameters_Should_CapTheManagedHeapBelowTheMemoryLimit_When_Built()
+    {
+        // A hog must hit the runtime's heap limit (reported by the runner) before the kernel's cgroup OOM kill.
+        Parameters().Env.ShouldBe(["DOTNET_GCHeapHardLimitPercent=0x3C"]);
+        Convert.ToInt32("3C", 16).ShouldBe(SandboxRunner.ManagedHeapLimitPercent);
+    }
+
+    [Fact]
     public void CreateParameters_Should_LabelAndWireStdin_When_Built()
     {
         CreateContainerParameters p = Parameters();

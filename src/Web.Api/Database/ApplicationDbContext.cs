@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Web.Api.Common;
+using Web.Api.Features.Admin;
 using Web.Api.Features.Problems;
 using Web.Api.Features.Progress;
 using Web.Api.Features.Submissions;
@@ -30,6 +31,8 @@ public sealed class ApplicationDbContext(
     public DbSet<UserProblemProgress> UserProblemProgress { get; set; }
 
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
+
+    public DbSet<AuditLog> AuditLogs { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

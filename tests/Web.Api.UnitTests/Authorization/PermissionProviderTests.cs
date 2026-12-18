@@ -86,10 +86,32 @@ public sealed class PermissionProviderTests : BaseHandlerTest
         user.ChangeRole(Role.Admin);
         await db.SaveChangesAsync();
 
-        // Cached for 5 minutes: callers that change a role must remove the key (QY-05).
+        // Cached for 5 minutes: callers that change a role must invalidate the user (QY-05).
         (await provider.GetForExternalIdAsync("user_promoted")).ShouldNotContain(Permissions.AdminAccess);
 
-        await cache.RemoveAsync(PermissionCacheKeys.ForUser("user_promoted"));
+        await PermissionCacheKeys.InvalidateAsync(cache, "user_promoted", CancellationToken.None);
         (await provider.GetForExternalIdAsync("user_promoted")).ShouldContain(Permissions.AdminAccess);
+    }
+
+    [Fact]
+    public async Task GetForExternalIdAsync_Should_IgnoreALateStaleFill_When_TheUserWasInvalidatedMeanwhile()
+    {
+        // PR #63 review: a lookup that read the old role before a demotion writes after the invalidation. It lands under the
+        // old generation's key, which no later lookup reads, so the demotion holds.
+        using ApplicationDbContext db = CreateDbContext();
+        await SeedMatrixAsync(db);
+        User user = await AddUserAsync(db, "user_demoted", Role.Admin);
+        HybridCache cache = CreateCache();
+        var provider = new PermissionProvider(db, cache);
+        (await provider.GetForExternalIdAsync("user_demoted")).ShouldContain(Permissions.AdminAccess);
+        string oldGeneration = await cache.GetOrCreateAsync(
+            PermissionCacheKeys.GenerationKey("user_demoted"), _ => ValueTask.FromResult("unexpected"));
+
+        user.ChangeRole(Role.Learner);
+        await db.SaveChangesAsync();
+        await PermissionCacheKeys.InvalidateAsync(cache, "user_demoted", CancellationToken.None);
+        await cache.SetAsync(PermissionCacheKeys.ForUser("user_demoted", oldGeneration), new[] { Permissions.AdminAccess }, tags: PermissionCacheKeys.Tags);   // the late write
+
+        (await provider.GetForExternalIdAsync("user_demoted")).ShouldNotContain(Permissions.AdminAccess);
     }
 }

@@ -27,6 +27,16 @@ public static class SubmissionErrors
         "Submissions.NotAllowed",
         "Your account can't run code right now.");
 
+    /// <summary>The submission's problem has no live version (and so no bundle) to grade against (admin regrade, 3A.6).</summary>
+    public static Error NotRegradable(Guid submissionId) => Error.Conflict(
+        "Submissions.NotRegradable",
+        $"The problem of submission '{submissionId}' has no published version to grade against");
+
+    /// <summary>Admin list filter (verdict / kind) that isn't a known name.</summary>
+    public static readonly Error InvalidFilter = Error.Problem(
+        "Submissions.InvalidFilter",
+        "Unknown verdict or kind. Use a name such as verdict=accepted or kind=submit.");
+
     /// <summary>A Graded submission can't fail afterwards, nor a Failed one be graded (DM-02).</summary>
     public static Error AlreadyFinal(Guid submissionId, SubmissionStatus status) => Error.Conflict(
         "Submissions.AlreadyFinal",

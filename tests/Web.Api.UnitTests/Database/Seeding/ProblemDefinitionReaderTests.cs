@@ -53,7 +53,31 @@ public sealed class ProblemDefinitionReaderTests
         definition.Slug.ShouldBe("sum-of-evens");
         definition.Tests.Count.ShouldBe(2);
         definition.Tests[0].Args.GetRawText().ShouldBe("[[1,2,3,4]]");
-        definition.Tests[0].Expected!.Value.GetRawText().ShouldBe("6");
+        definition.Tests[0].Expected.GetRawText().ShouldBe("6");
+    }
+
+    [Fact]
+    public void Read_Should_KeepAnExplicitNullExpectation_When_TheTestExpectsNull()
+    {
+        // PR #63 review: "expected: null" (a method returning null) is an expectation; a missing key is none.
+        string yaml = Valid.Replace("expected: 0 }", "expected: null }", StringComparison.Ordinal);
+
+        ProblemDefinition definition = ProblemDefinitionReader.Read(yaml, File);
+
+        definition.Tests[1].HasExpected.ShouldBeTrue();
+        definition.Tests[1].ToContent().ExpectedJson.ShouldBe("null");
+        definition.Tests[0].ToContent().ExpectedJson.ShouldBe("6");
+    }
+
+    [Fact]
+    public void Read_Should_RejectAnEmptyTestEntry_When_TestsContainNull()
+    {
+        // PR #63 review: a bare "- " is a null entry; it must be a content error, not a NullReferenceException (→ 500).
+        string yaml = Valid + "\n  - \n";
+
+        ProblemDefinitionException exception = Should.Throw<ProblemDefinitionException>(() => ProblemDefinitionReader.Read(yaml, File));
+
+        exception.Message.ShouldContain("must not contain empty entries");
     }
 
     [Theory]

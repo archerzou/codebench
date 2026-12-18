@@ -8,6 +8,15 @@ public static class UserErrors
         "Users.NotFound",
         $"The user with the Id = '{userId}' was not found");
 
+    /// <summary>An admin changing their own role or disabling themselves could lock the last admin out.</summary>
+    public static readonly Error CannotChangeOwnAccount = Error.Conflict(
+        "Users.CannotChangeOwnAccount",
+        "You can't change your own role or disable yourself; ask another admin.");
+
+    public static readonly Error InvalidFilter = Error.Problem(
+        "Users.InvalidFilter",
+        "Unknown role. Use learner, author or admin.");
+
     public static Error Deleted(Guid userId) => Error.Conflict(
         "Users.Deleted",
         $"The user with the Id = '{userId}' was deleted in Clerk and cannot be re-enabled");
