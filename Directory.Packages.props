@@ -39,7 +39,7 @@
     <!-- Worker → sandbox-daemon. The maintained fork of Docker.DotNet (same namespace/API). Testcontainers uses it too and, with transitive pinning, gets THIS version: move both together (dependabot group "docker-client"). 4.2.0 + Testcontainers 4.12 broke on 4.6.0 (MissingMethodException DockerClient.Options); 4.6.0 + Testcontainers 4.17 verified 2026-12-15. -->
     <PackageVersion Include="Docker.DotNet.Enhanced" Version="4.6.0" />
     <!-- Roslyn: the sandbox runner compiles submissions in-process (AR-04). 5.0.0 = the .NET 10 GA compiler (C# 14), and the version EF Core Design pins transitively — one Roslyn in the solution. -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <!-- Observability (OpenTelemetry) -->
     <PackageVersion Include="Npgsql.OpenTelemetry" Version="10.0.3" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.16.0" />
