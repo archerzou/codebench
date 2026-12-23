@@ -56,7 +56,7 @@ jobs:
         with: { persist-credentials: false }   # PR code runs below; the baseline download gets GH_TOKEN explicitly
       - uses: actions/setup-dotnet@v5
         with: { dotnet-version: '10.0.x' }
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - name: Install REA
         run: npm install --global "rea-agents@${REA_VERSION}"
@@ -110,7 +110,7 @@ jobs:
         working-directory: apps/${{ matrix.app }}   # block style: `${{ }}` inside a `{ }` flow map is invalid YAML
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
