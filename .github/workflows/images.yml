@@ -72,7 +72,7 @@ jobs:
             echo "image=ghcr.io/${owner}/codebench-${{ matrix.name }}"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.ref.outputs.sha }}
 
@@ -121,7 +121,7 @@ jobs:
       group: images-promote-latest
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 0   # history for the "newest complete commit" walk and the ancestry check

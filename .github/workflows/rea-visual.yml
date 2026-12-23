@@ -53,7 +53,7 @@ jobs:
           fi
 
       - if: steps.config.outputs.ready == 'true'
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with: { persist-credentials: false }   # PR code runs below; the baseline download gets GH_TOKEN explicitly
 
       - name: Start the stack (as e2e.yml)
